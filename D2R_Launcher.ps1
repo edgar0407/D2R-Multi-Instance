@@ -439,6 +439,59 @@ function Test-IsSampleAccount {
     return ($Username -match '@example\.com$')
 }
 
+# 檢查 -mod 指定的 MOD 是否存在，沒有問題時不回傳內容
+# 正確結構: <遊戲資料夾>\mods\<名稱>\<名稱>.mpq（.mpq 可能是檔案或資料夾）
+function Get-ModProblem {
+    param([string]$LaunchArgs, [string]$D2RGamePath)
+
+    if ($LaunchArgs -notmatch '(?:^|\s)-mod(?=\s|$)(?:\s+(?:"(?<Quoted>[^"]*)"|(?<Plain>[^\s"]+)))?(?<Rest>.*)$') {
+        return
+    }
+    $IsQuoted = $Matches.ContainsKey('Quoted')
+    $ModName = if ($IsQuoted) { $Matches['Quoted'].Trim() } else { $Matches['Plain'] }
+    $Rest = $Matches['Rest']
+
+    if ([string]::IsNullOrWhiteSpace($ModName) -or (-not $IsQuoted -and $ModName.StartsWith('-'))) {
+        return "-mod 後面沒有填 MOD 名稱"
+    }
+    if ($ModName -match '[\\/:*?<>|]') {
+        return "-mod 只能填 mods 底下的資料夾名稱，不能填路徑，目前是「$ModName」"
+    }
+
+    $ModsDir = Join-Path (Split-Path -Parent $D2RGamePath) "mods"
+    $TestMod = {
+        param([string]$Name)
+        Test-Path -LiteralPath "$ModsDir\$Name\$Name.mpq"
+    }
+    if (& $TestMod $ModName) {
+        return
+    }
+
+    # 名稱含空格卻沒加引號：把後面的字逐一接回去，看是否有符合的 MOD
+    if (-not $IsQuoted) {
+        $Candidate = $ModName
+        foreach ($Word in ($Rest -split '\s+' | Where-Object { $_ })) {
+            if ($Word -match '^-|[\\/:*?"<>|]') { break }
+            $Candidate += " $Word"
+            if (& $TestMod $Candidate) {
+                return "MOD 名稱含空格，要加上引號: -mod `"$Candidate`""
+            }
+        }
+    }
+
+    if (Test-Path -LiteralPath "$ModsDir\$ModName\$ModName\$ModName.mpq") {
+        return "MOD「$ModName」多包了一層資料夾，請把 $ModsDir\$ModName\$ModName 裡的所有內容，移到 $ModsDir\$ModName"
+    }
+    if (Test-Path -LiteralPath "$ModsDir\$ModName" -PathType Container) {
+        return "MOD「$ModName」的資料夾裡找不到 $ModName.mpq，請確認 MOD 是否完整，且資料夾名稱沒有改過"
+    }
+
+    $Available = @(Get-ChildItem -LiteralPath $ModsDir -Directory -ErrorAction SilentlyContinue |
+        Where-Object { & $TestMod $_.Name } | ForEach-Object { $_.Name })
+    $Hint = if ($Available.Count -gt 0) { "可用的 MOD: $($Available -join '、')" } else { "這個資料夾裡沒有可用的 MOD；不使用 MOD 時，請刪除 -mod 和名稱" }
+    return "在 $ModsDir 找不到 MOD「$ModName」，$Hint"
+}
+
 function Get-ConfigProblems {
     $Problems = @()
 
@@ -479,6 +532,12 @@ function Get-ConfigProblems {
             $Problems += "${Where}: 找不到檔案「$($Account.D2RGamePath)」，請填 D2R.exe 的完整路徑"
         } elseif ((Split-Path -Leaf $Account.D2RGamePath) -ne "D2R.exe") {
             $Problems += "${Where}: 應指向 D2R.exe，目前是「$(Split-Path -Leaf $Account.D2RGamePath)」"
+        } else {
+            $ModProblem = Get-ModProblem -LaunchArgs $Account.LaunchArgs -D2RGamePath $Account.D2RGamePath
+            if ($ModProblem) {
+                $Where = & $FindLine @("$Section|LaunchArgs", "General|DefaultLaunchArgs")
+                $Problems += "${Where}: $ModProblem"
+            }
         }
     }
 
