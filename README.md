@@ -121,7 +121,7 @@ Accounts=1,2,3
 - **[Q]** - 退出
 
 ### 運作流程
-1. 先檢查並關閉實例檢查 handle（如果有）
+1. 先檢查並關閉實例檢查 handle（遊戲剛啟動、還找不到時會自動重試，最多 20 秒）
 2. 啟動遊戲並自動登入
 3. 等待指定秒數讓遊戲初始化（可在 config.ini 設定）
 4. 設定視窗標題為「D2R: 編號 - 顯示名稱」
@@ -149,6 +149,7 @@ D2R 使用名為 "Check For Other Instances" 的 handle 來檢測其他實例。
 1. 使用 handle64.exe 掃描該 handle
 2. 使用 tokens=3,6 方法解析進程 ID 和 handle ID
 3. 關閉該 handle 以允許多開
+4. handle64.exe 關不掉時，改用 Windows API 關閉
 
 **優化**：改為啟動前先關閉 handle，提升啟動效率（第一個遊戲沒有 handle，直接跳過）
 
@@ -178,7 +179,7 @@ D2R 使用名為 "Check For Other Instances" 的 handle 來檢測其他實例。
 - 僅供個人學習測試，請遵守遊戲服務條款
 
 ### 系統需求
-- Windows 系統（繁體中文環境）
+- Windows 10 或 Windows 11（家用版、專業版皆可，繁體中文環境）
 - PowerShell 5.0 以上
 - 腳本會自動請求管理員權限（無需手動提權）
 

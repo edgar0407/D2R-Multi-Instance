@@ -65,7 +65,7 @@ DefaultServer=kr
 # 預設啟動參數 - 當帳號未指定啟動參數時使用
 DefaultLaunchArgs=-mod LiYuiMod -txt -w
 
-# 遊戲視窗初始化等待時間 (秒, 如果第2個窗來不及開出來, 試著加大到10試試)
+# 遊戲視窗初始化等待時間 (秒)，找不到 handle 時會自動重試，通常不需要加大
 WindowInitDelay=3
 
 # 操作完成後自動返回選單的倒數秒數 (設為 0 則需手動按鍵)
