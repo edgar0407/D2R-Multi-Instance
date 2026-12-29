@@ -56,6 +56,20 @@ foreach ($Bat in "D2R_Launcher.bat", "D2R_Launcher_Debug.bat") {
     Assert "B04 $Bat 的版本號與主程式相同" ($BatVersions.Count -eq 1 -and $BatVersions[0] -eq $Version) "$BatVersions / $Version"
 }
 
+foreach ($Doc in @(@("README.md", '^# .+\((v[\d.]+)\)'), @("CHANGELOG.md", '(?m)^## \[(v[\d.]+)\]'), @("CLAUDE.md", '當前版本\*\*: (v[\d.]+)'))) {
+    $DocVersion = [regex]::Match([IO.File]::ReadAllText((Join-Path $Root $Doc[0])), $Doc[1]).Groups[1].Value
+    Assert "B04 $($Doc[0]) 的版本號與主程式相同" ($DocVersion -eq $Version) "$DocVersion / $Version"
+}
+
+# 主程式改了卻沿用已發布的版本號，使用者會分不出新舊版
+if ((Test-Path (Join-Path $Root ".git")) -and (Get-Command git -ErrorAction SilentlyContinue)) {
+    $Released = [bool](git -C $Root tag --list $Version)
+    if ($Released) { git -C $Root diff --quiet $Version -- D2R_Launcher.ps1 }
+    Assert "B13 主程式修改後有更新版本號" (-not $Released -or $LASTEXITCODE -eq 0) "$Version 已經發布，但主程式內容不同，請更新版本號"
+} else {
+    Write-Host "  [略過] B13 需要 git 才能比對已發布的版本" -ForegroundColor Yellow
+}
+
 # 範例裡的行尾註解會誤導使用者照抄
 $Sample = [IO.File]::ReadAllText((Join-Path $Root "config.ini.sample"))
 $ReadmeIni = @([regex]::Matches([IO.File]::ReadAllText((Join-Path $Root "README.md")), '(?s)```ini\r?\n(.*?)```') | ForEach-Object { $_.Groups[1].Value }) -join "`n"

@@ -1,10 +1,10 @@
 @echo off
 :: ==========================================
-:: D2R Multi-Instance Launcher v1.1.0
+:: D2R Multi-Instance Launcher v1.2.0
 :: ==========================================
 
 echo ========================================
-echo   D2R Multi-Instance Launcher v1.1.0
+echo   D2R Multi-Instance Launcher v1.2.0
 echo ========================================
 echo.
 
