@@ -899,6 +899,35 @@ function Wait-AndReturn {
 }
 
 # ==========================================
+# 函數: 追蹤哪些遊戲的 handle 還沒處理
+# 較慢的電腦上，遊戲啟動一段時間後才會建立 handle
+# ==========================================
+$script:HandleWaitSeconds = 20   # 等待 handle 出現的上限
+$script:NewGameSeconds = 60      # 啟動超過這個時間的遊戲不再等待
+$script:SettledGames = @{}       # 已關閉 handle，或已經等到逾時的遊戲
+
+function Get-GameKey {
+    param($Process)
+    # PID 會被系統重複使用，因此加上啟動時間
+    return "$($Process.Id)|$($Process.StartTime.Ticks)"
+}
+
+function Set-GameSettled {
+    param([int]$ProcessID)
+    $Process = Get-Process -Id $ProcessID -ErrorAction SilentlyContinue
+    if ($Process -and $Process.StartTime) {
+        $script:SettledGames[(Get-GameKey $Process)] = $true
+    }
+}
+
+function Get-PendingGameIds {
+    $Cutoff = (Get-Date).AddSeconds(-$script:NewGameSeconds)
+    return @(Get-Process -Name "D2R" -ErrorAction SilentlyContinue | Where-Object {
+        $_.StartTime -and $_.StartTime -gt $Cutoff -and -not $script:SettledGames.ContainsKey((Get-GameKey $_))
+    } | ForEach-Object { $_.Id })
+}
+
+# ==========================================
 # 函數: 關閉 D2R Handles
 # 回傳: "NotFound" 沒找到 / "Closed" 已全部關閉 / "Failed" 有 handle 關不掉
 # ==========================================
@@ -906,7 +935,30 @@ function Close-D2RHandles {
     try {
         # 執行 handle.exe 輸出所有進程資訊
         # 加上 -accepteula 避免首次執行時的授權提示
-        $HandleOutput = & $HandleExePath -accepteula -a "Check For Other Instances" -nobanner 2>&1
+        # 剛啟動的遊戲可能還沒建立 handle，找不到時每秒重試
+        $WaitTimer = [System.Diagnostics.Stopwatch]::StartNew()
+        while ($true) {
+            $HandleOutput = & $HandleExePath -accepteula -a "Check For Other Instances" -nobanner 2>&1
+
+            $MissingIds = @(Get-PendingGameIds | Where-Object { ($HandleOutput -join "`n") -notmatch "pid:\s*$_\s" })
+            if ($MissingIds.Count -eq 0) {
+                break
+            }
+
+            $Elapsed = [int]$WaitTimer.Elapsed.TotalSeconds
+            if ($Elapsed -ge $script:HandleWaitSeconds) {
+                Write-Host "  [警告] 等了 $Elapsed 秒仍找不到 handle (PID: $($MissingIds -join ', '))，不再等待" -ForegroundColor Yellow
+                Write-Log "等待 handle 逾時 ($Elapsed 秒) - PID: $($MissingIds -join ', ')" "WARNING"
+                $MissingIds | ForEach-Object { Set-GameSettled $_ }
+                break
+            }
+
+            Write-Host "  [等待] 遊戲剛啟動，handle 尚未出現，重試中 ($Elapsed / $($script:HandleWaitSeconds) 秒)..." -ForegroundColor Gray
+            Start-Sleep -Seconds 1
+        }
+        if ($MissingIds.Count -eq 0 -and $WaitTimer.Elapsed.TotalSeconds -ge 5) {
+            Write-Log "等待 handle 共 $([int]$WaitTimer.Elapsed.TotalSeconds) 秒" "INFO"
+        }
 
         if ($LASTEXITCODE -ne 0 -and $HandleOutput -notmatch "No matching handles found") {
             Write-Log "警告: handle.exe 執行異常,退出代碼: $LASTEXITCODE" "WARNING"
@@ -966,6 +1018,7 @@ function Close-D2RHandles {
                     Write-Host "  [成功] 已關閉 handle: $HandleID" -ForegroundColor Green
                     Write-Log "成功關閉 handle: $HandleID (PID: $ProcessID)" "SUCCESS"
                     $CloseCount++
+                    Set-GameSettled $ProcessID
                 } else {
                     Write-Host "  [錯誤] 無法關閉 handle: $HandleID (錯誤: $CloseResult)" -ForegroundColor Red
                     Write-Log "無法關閉 handle: $HandleID - $CloseResult" "ERROR"
@@ -1006,6 +1059,7 @@ function Close-D2RHandles {
                         Write-Host "  [成功] 已關閉 handle: $HandleID" -ForegroundColor Green
                         Write-Log "成功關閉 handle: $HandleID (PID: $ProcessID)" "SUCCESS"
                         $CloseCount++
+                        Set-GameSettled $ProcessID
                     } else {
                         Write-Host "  [錯誤] 無法關閉 handle: $HandleID (錯誤: $CloseResult)" -ForegroundColor Red
                         Write-Log "無法關閉 handle: $HandleID - $CloseResult" "ERROR"

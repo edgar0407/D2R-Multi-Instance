@@ -14,6 +14,7 @@
 - Fix - handle.exe 初始化可能卡住，加入 5 秒逾時
 
 ### 改善
+- Add - 遊戲剛啟動、還找不到 handle 時，每秒重試，最多 20 秒 (#5)
 - Add - 全部開完後自動關閉最後一個 handle，不用再按 `[C]`；可用 `CloseHandleAfterLaunch=false` 停用 (#7)
 - Add - 啟動前檢查 MOD 是否存在，找不到時列出可用的 MOD (#8)
 - Add - 啟動前檢查遊戲路徑、伺服器與範例帳號，並指出 config.ini 的行號 (#6)
