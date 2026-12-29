@@ -260,6 +260,13 @@ function Mask-Email {
 
 ## 🛠️ 開發注意事項
 
+### 測試與相容性（每次修改必做）
+
+- 每次修改後執行 `powershell -ExecutionPolicy Bypass -File tests\Run-Tests.ps1`，全部通過才能合併
+- 發現 bug 時，先記錄到 `tests/BUGS.md`；能自動檢查的，一定要加進 `tests/Run-Tests.ps1`
+- 所有功能至少相容 Windows 10、Windows 11 的家用版、專業版與 OEM 版本
+- 只能使用 Windows 內建 PowerShell 5.1 支援的語法
+
 ### 檔案編碼規範
 
 | 檔案類型 | 編碼格式 | 原因 |

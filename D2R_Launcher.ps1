@@ -598,6 +598,105 @@ public class WindowAPI {
 "@
 
 # ==========================================
+# Windows API 定義 - handle64.exe 關不掉時的備援
+# ==========================================
+Add-Type @"
+using System;
+using System.Runtime.InteropServices;
+
+public static class HandleAPI {
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern IntPtr OpenProcess(uint access, bool inherit, int processId);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool DuplicateHandle(IntPtr sourceProcess, IntPtr sourceHandle, IntPtr targetProcess, out IntPtr targetHandle, uint access, bool inherit, uint options);
+
+    [DllImport("kernel32.dll")]
+    static extern bool CloseHandle(IntPtr handle);
+
+    [DllImport("kernel32.dll")]
+    static extern IntPtr GetCurrentProcess();
+
+    [DllImport("ntdll.dll")]
+    static extern int NtQueryObject(IntPtr handle, int infoClass, IntPtr buffer, int length, out int returnLength);
+
+    const uint PROCESS_DUP_HANDLE = 0x40;
+    const uint DUPLICATE_CLOSE_SOURCE = 1;
+    const uint DUPLICATE_SAME_ACCESS = 2;
+
+    // 最近一次失敗的 Windows 錯誤碼
+    public static int LastError = 0;
+
+    // 名稱與類型資訊的開頭都是 UNICODE_STRING
+    static string QueryString(IntPtr handle, int infoClass) {
+        IntPtr buffer = Marshal.AllocHGlobal(4096);
+        try {
+            int needed;
+            if (NtQueryObject(handle, infoClass, buffer, 4096, out needed) != 0) return "";
+            int bytes = (ushort)Marshal.ReadInt16(buffer);
+            IntPtr text = Marshal.ReadIntPtr(buffer, IntPtr.Size);
+            return (bytes == 0 || text == IntPtr.Zero) ? "" : Marshal.PtrToStringUni(text, bytes / 2);
+        } finally {
+            Marshal.FreeHGlobal(buffer);
+        }
+    }
+
+    // 1 = 仍然存在, 0 = 已不存在（或編號已換成別的物件）, -1 = 無法檢查
+    public static int Check(int processId, long handleValue, string expectedName) {
+        LastError = 0;
+        IntPtr process = OpenProcess(PROCESS_DUP_HANDLE, false, processId);
+        if (process == IntPtr.Zero) {
+            LastError = Marshal.GetLastWin32Error();
+            return LastError == 87 ? 0 : -1;    // 87 = 進程已結束
+        }
+        try {
+            IntPtr copy;
+            if (!DuplicateHandle(process, new IntPtr(handleValue), GetCurrentProcess(), out copy, 0, false, DUPLICATE_SAME_ACCESS)) {
+                LastError = Marshal.GetLastWin32Error();
+                return LastError == 6 ? 0 : -1; // 6 = handle 無效
+            }
+            try {
+                // 先確認類型，因為查詢某些類型（例如管道）的名稱可能會卡住
+                if (QueryString(copy, 2) != "Event") return 0;
+                return QueryString(copy, 1).Contains(expectedName) ? 1 : 0;
+            } finally {
+                CloseHandle(copy);
+            }
+        } finally {
+            CloseHandle(process);
+        }
+    }
+
+    // 關閉其他進程的 handle；只關閉名稱相符的，回傳是否真的關掉
+    public static bool Close(int processId, long handleValue, string expectedName) {
+        int state = Check(processId, handleValue, expectedName);
+        if (state != 1) return state == 0;
+
+        IntPtr process = OpenProcess(PROCESS_DUP_HANDLE, false, processId);
+        if (process == IntPtr.Zero) {
+            LastError = Marshal.GetLastWin32Error();
+            return false;
+        }
+        try {
+            IntPtr copy;
+            if (DuplicateHandle(process, new IntPtr(handleValue), GetCurrentProcess(), out copy, 0, false, DUPLICATE_CLOSE_SOURCE | DUPLICATE_SAME_ACCESS)) {
+                CloseHandle(copy);
+            } else {
+                LastError = Marshal.GetLastWin32Error();
+                return false;
+            }
+        } finally {
+            CloseHandle(process);
+        }
+        return Check(processId, handleValue, expectedName) == 0;
+    }
+}
+"@
+
+# 以不同 Windows 用戶啟動的遊戲，需要除錯權限才能存取（系統管理員預設擁有，但未啟用）
+try { [System.Diagnostics.Process]::EnterDebugMode() } catch { }
+
+# ==========================================
 # 函數: 取得所有 D2R 視窗的 Handle (返回 Handle 陣列)
 # ==========================================
 function Get-D2RWindowHandles {
@@ -775,21 +874,9 @@ Write-Host ""
 function Mask-Email {
     param([string]$Text)
 
-    # 使用正則表達式找出所有 email 並進行遮罩
     # 格式：example@domain.com → e***@domain.com
-    $MaskedText = $Text -replace '([a-zA-Z0-9._%+-]+)@([a-zA-Z0-9.-]+\.[a-zA-Z]{2,})', {
-        param($Match)
-        $LocalPart = $Match.Groups[1].Value
-        $Domain = $Match.Groups[2].Value
-
-        # 保留第一個字符，其餘用 *** 取代
-        if ($LocalPart.Length -gt 1) {
-            $FirstChar = $LocalPart.Substring(0, 1)
-            return "$FirstChar***@$Domain"
-        } else {
-            return "$LocalPart***@$Domain"
-        }
-    }
+    # 注意：-replace 搭配 script block 只有 PowerShell 6 以上支援，內建的 5.1 不能使用
+    $MaskedText = $Text -replace '([a-zA-Z0-9._%+-])[a-zA-Z0-9._%+-]*@([a-zA-Z0-9.-]+\.[a-zA-Z]{2,})', '$1***@$2'
 
     return $MaskedText
 }
@@ -928,6 +1015,43 @@ function Get-PendingGameIds {
 }
 
 # ==========================================
+# 函數: 關閉單一 handle，回傳是否成功
+# 先用 handle64.exe；失敗或沒有真的關掉時，改用 Windows API
+# ==========================================
+function Close-GameHandle {
+    param([int]$ProcessID, [string]$HandleID)
+
+    $HandleName = "Check For Other Instances"
+    $HandleValue = [Convert]::ToInt64($HandleID, 16)
+
+    $CloseResult = & $HandleExePath -accepteula -p $ProcessID -c $HandleID -y 2>&1
+    $ToolSucceeded = ($LASTEXITCODE -eq 0)
+    $State = [HandleAPI]::Check($ProcessID, $HandleValue, $HandleName)
+
+    if ($State -eq 0 -or ($ToolSucceeded -and $State -eq -1)) {
+        Write-Host "  [成功] 已關閉 handle: $HandleID" -ForegroundColor Green
+        Write-Log "成功關閉 handle: $HandleID (PID: $ProcessID)" "SUCCESS"
+        Set-GameSettled $ProcessID
+        return $true
+    }
+
+    Write-Host "  [重試] handle64.exe 沒有關掉 handle，改用 Windows API..." -ForegroundColor Yellow
+    Write-Log "handle64.exe 沒有關掉 handle: $HandleID - $CloseResult，改用 Windows API" "WARNING"
+
+    if ([HandleAPI]::Close($ProcessID, $HandleValue, $HandleName)) {
+        Write-Host "  [成功] 已用 Windows API 關閉 handle: $HandleID" -ForegroundColor Green
+        Write-Log "成功用 Windows API 關閉 handle: $HandleID (PID: $ProcessID)" "SUCCESS"
+        Set-GameSettled $ProcessID
+        return $true
+    }
+
+    $ErrorCode = [HandleAPI]::LastError
+    Write-Host "  [錯誤] 無法關閉 handle: $HandleID (錯誤: $CloseResult；Windows 錯誤碼: $ErrorCode)" -ForegroundColor Red
+    Write-Log "無法關閉 handle: $HandleID - $CloseResult，Windows 錯誤碼: $ErrorCode" "ERROR"
+    return $false
+}
+
+# ==========================================
 # 函數: 關閉 D2R Handles
 # 回傳: "NotFound" 沒找到 / "Closed" 已全部關閉 / "Failed" 有 handle 關不掉
 # ==========================================
@@ -1012,16 +1136,8 @@ function Close-D2RHandles {
                 Write-Host "  [偵測] 找到 handle: PID=$ProcessID, HID=$HandleID" -ForegroundColor Cyan
 
                 # 關閉 handle
-                $CloseResult = & $HandleExePath -accepteula -p $ProcessID -c $HandleID -y 2>&1
-
-                if ($LASTEXITCODE -eq 0) {
-                    Write-Host "  [成功] 已關閉 handle: $HandleID" -ForegroundColor Green
-                    Write-Log "成功關閉 handle: $HandleID (PID: $ProcessID)" "SUCCESS"
+                if (Close-GameHandle -ProcessID $ProcessID -HandleID $HandleID) {
                     $CloseCount++
-                    Set-GameSettled $ProcessID
-                } else {
-                    Write-Host "  [錯誤] 無法關閉 handle: $HandleID (錯誤: $CloseResult)" -ForegroundColor Red
-                    Write-Log "無法關閉 handle: $HandleID - $CloseResult" "ERROR"
                 }
                 continue
             }
@@ -1053,16 +1169,8 @@ function Close-D2RHandles {
                     Write-Host "  [偵測] 找到 handle: PID=$ProcessID, HID=$HandleID" -ForegroundColor Cyan
 
                     # 關閉 handle
-                    $CloseResult = & $HandleExePath -accepteula -p $ProcessID -c $HandleID -y 2>&1
-
-                    if ($LASTEXITCODE -eq 0) {
-                        Write-Host "  [成功] 已關閉 handle: $HandleID" -ForegroundColor Green
-                        Write-Log "成功關閉 handle: $HandleID (PID: $ProcessID)" "SUCCESS"
+                    if (Close-GameHandle -ProcessID $ProcessID -HandleID $HandleID) {
                         $CloseCount++
-                        Set-GameSettled $ProcessID
-                    } else {
-                        Write-Host "  [錯誤] 無法關閉 handle: $HandleID (錯誤: $CloseResult)" -ForegroundColor Red
-                        Write-Log "無法關閉 handle: $HandleID - $CloseResult" "ERROR"
                     }
                 } else {
                     # 格式不符，記錄詳細資訊
@@ -1092,7 +1200,7 @@ function Close-D2RHandles {
             Write-Host "  [錯誤] 有 $FailedCount 個 handle 無法關閉（已關閉 $CloseCount 個）" -ForegroundColor Red
             Write-Host "  [建議] 請依序嘗試:" -ForegroundColor Yellow
             Write-Host "    1. 再執行一次（遊戲剛開啟或關閉時可能暫時失敗）" -ForegroundColor Yellow
-            Write-Host "    2. 確認防毒軟體沒有阻擋 handle64.exe" -ForegroundColor Yellow
+            Write-Host "    2. 確認防毒軟體沒有阻擋 handle64.exe 或 PowerShell" -ForegroundColor Yellow
             Write-Host "    3. 從 Sysinternals 官網重新下載 handle64.exe" -ForegroundColor Yellow
             Write-Host "    4. 仍然失敗時，回報 logs 資料夾中今天的日誌" -ForegroundColor Yellow
             Write-Log "有 $FailedCount 個 handle 無法關閉（已關閉 $CloseCount 個）" "ERROR"
