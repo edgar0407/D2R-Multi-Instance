@@ -5,6 +5,21 @@
 
 ---
 
+## [未發布]
+
+### 修復問題
+- Fix - handle 關閉失敗時誤顯示「沒有需要關閉的 handles」，現在會停止啟動並提示處理方式 (#4)
+- Fix - 設定值後面的行尾註解被當成設定內容 (#6)
+- Fix - 帳號、密碼含空格或引號時，啟動參數被切開 (#6)
+- Fix - handle.exe 初始化可能卡住，加入 5 秒逾時
+
+### 改善
+- Add - 啟動前檢查遊戲路徑、伺服器與範例帳號，並指出 config.ini 的行號 (#6)
+- Add - 找不到 config.ini 時，偵測未改名或多了 .txt 的檔案 (#6)
+- Change - 有帳號啟動失敗時停在結果畫面，並顯示成功啟動的數量
+
+---
+
 ## [v1.1.0] - 2025-12-27
 
 新增 Windows 用戶切換功能，讓每個帳號可以使用獨立的遊戲設置檔。
@@ -26,8 +41,9 @@
 Username=your_email@example.com
 Password=your_password
 DisplayName=帳號名稱
-WindowsUser=D2User           # Windows 本機用戶名
-WindowsPassword=user_pwd     # Windows 本機用戶密碼
+# Windows 本機用戶名與密碼
+WindowsUser=D2User
+WindowsPassword=user_pwd
 ```
 
 ---

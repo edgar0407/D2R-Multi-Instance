@@ -111,6 +111,16 @@ $ConfigPath = Join-Path $ScriptDir "config.ini"
 if (-not (Test-Path $ConfigPath)) {
     Write-Host "錯誤: 找不到設定檔 config.ini" -ForegroundColor Red
     Write-Host "請確認 $ConfigPath 存在" -ForegroundColor Red
+
+    # 常見情況：忘記改名，或 Windows 隱藏副檔名導致實際檔名多了 .txt
+    foreach ($WrongName in @("config.ini.txt", "config.ini.sample.txt", "config.ini.sample")) {
+        if (Test-Path -LiteralPath (Join-Path $ScriptDir $WrongName)) {
+            Write-Host ""
+            Write-Host "找到 $WrongName，請把它改名為 config.ini" -ForegroundColor Yellow
+            Write-Host "（請先在檔案總管開啟「檢視 → 副檔名」，才看得到完整檔名）" -ForegroundColor Yellow
+            break
+        }
+    }
     Write-Host ""
     Read-Host "按 Enter 鍵退出"
     exit 1
@@ -118,14 +128,34 @@ if (-not (Test-Path $ConfigPath)) {
 
 Write-Host "✓ 正在讀取設定檔..." -ForegroundColor Green
 
+# 去除行尾註解（空白後的 #）
+function Remove-InlineComment {
+    param([string]$Key, [string]$Value)
+
+    # 密碼可能含有 #，一律保留原樣
+    if ($Key -match 'Password$') {
+        return $Value
+    }
+
+    # 名稱與路徑可能含有 #（例如「大號 #1」），# 後面也要有空白才視為註解
+    if ($Key -match '(DisplayName|Path)$') {
+        return ($Value -replace '(^|\s+)#(\s.*)?$', '')
+    }
+
+    return ($Value -replace '(^|\s+)#.*$', '')
+}
+
 # 讀取 INI 檔案的函數
 function Read-IniFile {
     param([string]$FilePath)
 
     $Ini = @{}
     $CurrentSection = ""
+    $LineNumber = 0
+    $script:ConfigLines = @{}  # "區段|鍵" → 行號，供設定檢查指出位置
 
     Get-Content $FilePath -Encoding UTF8 | ForEach-Object {
+        $LineNumber++
         $Line = $_.Trim()
 
         # 忽略註解和空行
@@ -134,7 +164,7 @@ function Read-IniFile {
         }
 
         # 解析區段 [Section]
-        if ($Line -match '^\[(.+)\]$') {
+        if ($Line -match '^\[([^\]]+)\]\s*(#.*)?$') {
             $CurrentSection = $Matches[1]
             $Ini[$CurrentSection] = @{}
             return
@@ -143,10 +173,11 @@ function Read-IniFile {
         # 解析鍵值對 Key=Value
         if ($Line -match '^(.+?)\s*=\s*(.*)$') {
             $Key = $Matches[1].Trim()
-            $Value = $Matches[2].Trim()
+            $Value = Remove-InlineComment -Key $Key -Value $Matches[2].Trim()
 
             if ($CurrentSection) {
                 $Ini[$CurrentSection][$Key] = $Value
+                $script:ConfigLines["$CurrentSection|$Key"] = $LineNumber
             }
         }
     }
@@ -304,6 +335,7 @@ foreach ($Section in $AccountSections) {
 
     # 建立帳號物件
     $Account = @{
+        Section = $Section
         Username = $Username.Trim()
         Password = $Password.Trim()
         DisplayName = $DisplayName.Trim()
@@ -394,6 +426,77 @@ $ServerAddresses = @{
     "us" = "us.actual.battle.net"
     "eu" = "eu.actual.battle.net"
     "kr" = "kr.actual.battle.net"
+}
+
+# ==========================================
+# 函數: 檢查設定內容，回傳問題清單（不包含帳號密碼內容）
+# ==========================================
+function Test-IsSampleAccount {
+    param([string]$Username)
+    return ($Username -match '@example\.com$')
+}
+
+function Get-ConfigProblems {
+    $Problems = @()
+
+    foreach ($Account in $Accounts) {
+        $Section = $Account.Section
+
+        # 找出設定值實際所在的行（帳號未設定時，來自預設值）
+        $FindLine = {
+            param([string[]]$Candidates)
+            foreach ($Candidate in $Candidates) {
+                $CandidateSection, $CandidateKey = $Candidate.Split('|')
+                if ($script:ConfigLines.ContainsKey($Candidate) -and
+                    -not [string]::IsNullOrWhiteSpace($Config[$CandidateSection][$CandidateKey])) {
+                    return "第 $($script:ConfigLines[$Candidate]) 行 [$CandidateSection] $CandidateKey"
+                }
+            }
+        }
+
+        if (Test-IsSampleAccount $Account.Username) {
+            $Where = & $FindLine @("$Section|Username")
+            $Problems += "${Where}: 仍是範例帳號，請改成自己的帳號，或刪除整個 [$Section] 區塊"
+        }
+
+        foreach ($Key in @("Password", "WindowsPassword")) {
+            if ($Account[$Key] -match '\s#') {
+                $Where = & $FindLine @("$Section|$Key")
+                $Problems += "${Where}: 含有「空白 + #」，會整段當成密碼；如果是註解，請移到獨立一行"
+            }
+        }
+
+        if ($Account.Server -and -not $ServerAddresses.ContainsKey($Account.Server.ToLower())) {
+            $Where = & $FindLine @("$Section|Server", "General|DefaultServer")
+            $Problems += "${Where}: 伺服器「$($Account.Server)」無效，只能填 us、eu 或 kr"
+        }
+
+        $Where = & $FindLine @("$Section|D2RGamePath", "General|DefaultD2RGamePath", "Paths|D2RGamePath")
+        if (-not (Test-Path -LiteralPath $Account.D2RGamePath -PathType Leaf)) {
+            $Problems += "${Where}: 找不到檔案「$($Account.D2RGamePath)」，請填 D2R.exe 的完整路徑"
+        } elseif ((Split-Path -Leaf $Account.D2RGamePath) -ne "D2R.exe") {
+            $Problems += "${Where}: 應指向 D2R.exe，目前是「$(Split-Path -Leaf $Account.D2RGamePath)」"
+        }
+    }
+
+    # 多個帳號共用同一個預設值時，只提示一次
+    return @($Problems | Select-Object -Unique)
+}
+
+# ==========================================
+# 函數: 將單一參數加上引號（含空格或引號時才處理）
+# ==========================================
+function ConvertTo-QuotedArgument {
+    param([string]$Value)
+
+    if ($Value -and $Value -notmatch '[\s"]') {
+        return $Value
+    }
+
+    # 依 Windows 命令列規則：引號前與結尾的反斜線要加倍
+    $Escaped = $Value -replace '(\\*)"', '$1$1\"'
+    $Escaped = $Escaped -replace '(\\+)$', '$1$1'
+    return '"' + $Escaped + '"'
 }
 
 # ==========================================
@@ -682,9 +785,23 @@ Write-Log "已載入群組數: $($Groups.Count)" "INFO"
 if ($script:InvalidAccounts.Count -gt 0) {
     Write-Log "無效帳號數: $($script:InvalidAccounts.Count) (編號: $($script:InvalidAccounts -join ', '))" "WARNING"
 }
+$ConfigProblems = @(Get-ConfigProblems)
+foreach ($Problem in $ConfigProblems) {
+    Write-Log "設定檢查: $Problem" "WARNING"
+}
 Write-Log "================================" "INFO"
 
-Start-Sleep -Seconds 1
+if ($ConfigProblems.Count -gt 0) {
+    # 選單會清除畫面，因此先停下來讓使用者看完
+    Write-Host "⚠ config.ini 有 $($ConfigProblems.Count) 個地方需要確認:" -ForegroundColor Yellow
+    foreach ($Problem in $ConfigProblems) {
+        Write-Host "  - $Problem" -ForegroundColor Yellow
+    }
+    Write-Host ""
+    Read-Host "按 Enter 繼續進入選單" | Out-Null
+} else {
+    Start-Sleep -Seconds 1
+}
 
 # ==========================================
 # 函數: 倒數返回選單
@@ -720,6 +837,7 @@ function Wait-AndReturn {
 
 # ==========================================
 # 函數: 關閉 D2R Handles
+# 回傳: "NotFound" 沒找到 / "Closed" 已全部關閉 / "Failed" 有 handle 關不掉
 # ==========================================
 function Close-D2RHandles {
     try {
@@ -752,7 +870,7 @@ function Close-D2RHandles {
         $CloseCount = 0
         $ParsedCount = 0
         $SkippedCount = 0
-        $Lines = Get-Content $TempFilePath
+        $Lines = @(Get-Content $TempFilePath)
 
         Write-Log "開始解析 handle.exe 輸出 (共 $($Lines.Count) 行)" "INFO"
 
@@ -850,6 +968,20 @@ function Close-D2RHandles {
         # 顯示解析統計
         Write-Log "解析統計 - 總行數: $($Lines.Count), 成功解析: $ParsedCount, 成功關閉: $CloseCount, 跳過: $SkippedCount" "INFO"
 
+        # 找到但沒關掉的 handle（關閉失敗，或該行無法解析）
+        $FailedCount = ($ParsedCount - $CloseCount) + $SkippedCount
+
+        if ($FailedCount -gt 0) {
+            Write-Host "  [錯誤] 有 $FailedCount 個 handle 無法關閉（已關閉 $CloseCount 個）" -ForegroundColor Red
+            Write-Host "  [建議] 請依序嘗試:" -ForegroundColor Yellow
+            Write-Host "    1. 再執行一次（遊戲剛開啟或關閉時可能暫時失敗）" -ForegroundColor Yellow
+            Write-Host "    2. 確認防毒軟體沒有阻擋 handle64.exe" -ForegroundColor Yellow
+            Write-Host "    3. 從 Sysinternals 官網重新下載 handle64.exe" -ForegroundColor Yellow
+            Write-Host "    4. 仍然失敗時，回報 logs 資料夾中今天的日誌" -ForegroundColor Yellow
+            Write-Log "有 $FailedCount 個 handle 無法關閉（已關閉 $CloseCount 個）" "ERROR"
+            return "Failed"
+        }
+
         if ($CloseCount -eq 0) {
             Write-Host "  [資訊] 沒有需要關閉的 handles" -ForegroundColor Gray
             Write-Log "沒有發現需要關閉的 handles"
@@ -875,19 +1007,26 @@ function Close-D2RHandles {
         } else {
             Write-Host "  [資訊] 成功關閉 $CloseCount 個 handles" -ForegroundColor Green
             Write-Log "總共關閉了 $CloseCount 個 handles" "SUCCESS"
+            return "Closed"
         }
 
-        return $true
+        return "NotFound"
     }
     catch {
         Write-Host "  [錯誤] 關閉 handles 時發生錯誤: $_" -ForegroundColor Red
         Write-Log "關閉 handles 時發生錯誤: $_" "ERROR"
-        return $false
+
+        # 沒有遊戲在執行時不會有 handle，不需要擋下第一個遊戲
+        if (-not (Get-Process -Name "D2R" -ErrorAction SilentlyContinue)) {
+            return "NotFound"
+        }
+        return "Failed"
     }
 }
 
 # ==========================================
 # 函數: 啟動 D2R
+# 回傳: "Started" 已啟動 / "Failed" 此帳號啟動失敗 / "HandleFailed" handle 關不掉，後續帳號也無法啟動
 # ==========================================
 function Start-D2R {
     param(
@@ -912,21 +1051,28 @@ function Start-D2R {
     if ([string]::IsNullOrWhiteSpace($D2RGamePath)) {
         Write-Host "  [錯誤] 未設定 D2R 遊戲路徑" -ForegroundColor Red
         Write-Log "未設定 D2R 遊戲路徑 - $DisplayName" "ERROR"
-        return
+        return "Failed"
     }
 
-    if (-not (Test-Path $D2RGamePath)) {
+    if (-not (Test-Path -LiteralPath $D2RGamePath -PathType Leaf)) {
         Write-Host "  [錯誤] 找不到 D2R 遊戲，路徑: $D2RGamePath" -ForegroundColor Red
         Write-Log "找不到 D2R 遊戲 - 路徑: $D2RGamePath" "ERROR"
-        return
+        return "Failed"
+    }
+
+    if (Test-IsSampleAccount $Username) {
+        Write-Host "  [錯誤] 這是範例帳號，請先在 config.ini 填入自己的帳號密碼" -ForegroundColor Red
+        Write-Log "範例帳號，不啟動 - $DisplayName" "ERROR"
+        return "Failed"
     }
 
     try {
         # 先檢查並關閉 handle (允許新實例啟動)
         Write-Host "  [執行] 檢查並關閉 handle..." -ForegroundColor White
-        if (-not (Close-D2RHandles)) {
-            Write-Host "  [警告] 無法關閉 handles" -ForegroundColor Yellow
-            Write-Log "無法關閉 handles" "WARNING"
+        if ((Close-D2RHandles) -eq "Failed") {
+            Write-Host "  [停止] 遊戲會偵測到其他實例，因此不啟動 $DisplayName" -ForegroundColor Red
+            Write-Log "無法關閉 handles，停止啟動 - $DisplayName" "ERROR"
+            return "HandleFailed"
         }
 
         # 在啟動前，記錄現有視窗的 D2R 視窗
@@ -936,9 +1082,9 @@ function Start-D2R {
         # 構建遊戲啟動參數列表
         $ArgsList = @()
         $ArgsList += "-username"
-        $ArgsList += $Username
+        $ArgsList += ConvertTo-QuotedArgument $Username
         $ArgsList += "-password"
-        $ArgsList += $Password
+        $ArgsList += ConvertTo-QuotedArgument $Password
 
         # 除錯模式才顯示敏感資訊
         if ($script:DebugMode) {
@@ -964,14 +1110,14 @@ function Start-D2R {
 
         # 加入自訂參數
         if ($LaunchArgs) {
-            $LaunchArgs.Split(' ') | ForEach-Object {
-                if ($_.Trim()) {
-                    $ArgsList += $_.Trim()
-                }
-            }
+            # 原樣傳遞，保留使用者自己加的引號（例如 -mod "My Mod"）
+            $ArgsList += $LaunchArgs
             Write-Host "  [啟動參數] $LaunchArgs" -ForegroundColor Cyan
             Write-Log "使用參數: $LaunchArgs" "INFO"
         }
+
+        # 各參數已自行處理引號，直接組成命令列字串
+        $ArgsString = $ArgsList -join ' '
 
         # 啟動遊戲
         Write-Host "  [執行] 正在啟動遊戲..." -ForegroundColor White
@@ -985,20 +1131,17 @@ function Start-D2R {
             $SecurePassword = ConvertTo-SecureString $WindowsPassword -AsPlainText -Force
             $Credential = New-Object System.Management.Automation.PSCredential($WindowsUser, $SecurePassword)
             
-            # 將參數組合成字串（因為 -Credential 模式需要）
-            $ArgsString = $ArgsList -join ' '
-            
             try {
                 $ProcessInfo = Start-Process -FilePath $D2RGamePath -ArgumentList $ArgsString -Credential $Credential -PassThru
             }
             catch {
                 Write-Host "  [錯誤] 無法以 $WindowsUser 身份啟動: $($_.Exception.Message)" -ForegroundColor Red
                 Write-Log "以 $WindowsUser 身份啟動失敗: $($_.Exception.Message)" "ERROR"
-                return
+                return "Failed"
             }
         } else {
             # 使用當前用戶啟動
-            $ProcessInfo = Start-Process -FilePath $D2RGamePath -ArgumentList $ArgsList -PassThru
+            $ProcessInfo = Start-Process -FilePath $D2RGamePath -ArgumentList $ArgsString -PassThru
         }
 
         if ($ProcessInfo) {
@@ -1028,10 +1171,46 @@ function Start-D2R {
 
         # 啟動完成
         Write-Host "================================================" -ForegroundColor Cyan
+        return "Started"
     }
     catch {
         Write-Host "  [錯誤] 啟動失敗: $($_.Exception.Message)" -ForegroundColor Red
         Write-Log "啟動 D2R 時發生錯誤: $_" "ERROR"
+        return "Failed"
+    }
+}
+
+# ==========================================
+# 函數: 依序啟動多個帳號並顯示結果
+# ==========================================
+function Start-D2RAccounts {
+    param([int[]]$AccountNumbers, [string]$Label)
+
+    $StartedCount = 0
+    foreach ($AccNum in $AccountNumbers) {
+        $Account = $Accounts[$AccNum - 1]
+        $Result = Start-D2R -Username $Account.Username -Password $Account.Password -DisplayName $Account.DisplayName -Server $Account.Server -LaunchArgs $Account.LaunchArgs -D2RGamePath $Account.D2RGamePath -WindowsUser $Account.WindowsUser -WindowsPassword $Account.WindowsPassword -AccountNumber $AccNum
+        if ($Result -eq "Started") {
+            $StartedCount++
+        } elseif ($Result -eq "HandleFailed") {
+            Write-Host ""
+            Write-Host "handle 無法關閉，其餘帳號不再嘗試" -ForegroundColor Red
+            break
+        }
+    }
+
+    Write-Host ""
+    if ($StartedCount -eq $AccountNumbers.Count) {
+        Write-Host "$Label 已啟動完畢！" -ForegroundColor Green
+    } else {
+        Write-Host "$Label 只啟動了 $StartedCount / $($AccountNumbers.Count) 個，請查看上方錯誤訊息" -ForegroundColor Yellow
+    }
+
+    # 有失敗時停住，避免倒數結束後錯誤訊息被選單清掉
+    if ($StartedCount -eq $AccountNumbers.Count) {
+        Wait-AndReturn
+    } else {
+        Wait-AndReturn -Seconds 0
     }
 }
 
@@ -1132,20 +1311,18 @@ do {
             }
 
             Write-Host "開始啟動所有有效帳號..." -ForegroundColor Green
-            for ($i = 0; $i -lt $Accounts.Count; $i++) {
-                $Account = $Accounts[$i]
-                Start-D2R -Username $Account.Username -Password $Account.Password -DisplayName $Account.DisplayName -Server $Account.Server -LaunchArgs $Account.LaunchArgs -D2RGamePath $Account.D2RGamePath -WindowsUser $Account.WindowsUser -WindowsPassword $Account.WindowsPassword -AccountNumber ($i + 1)
-            }
-            Write-Host ""
-            Write-Host "所有有效帳號已啟動完畢！" -ForegroundColor Green
-            Wait-AndReturn
+            Start-D2RAccounts -AccountNumbers (1..$Accounts.Count) -Label "所有有效帳號"
         }
         "C" {
             Write-Host ""
             Write-Host "執行 Handle 清理作業..." -ForegroundColor Magenta
-            Close-D2RHandles
+            $CloseStatus = Close-D2RHandles
             Write-Host ""
-            Wait-AndReturn
+            if ($CloseStatus -eq "Failed") {
+                Wait-AndReturn -Seconds 0
+            } else {
+                Wait-AndReturn
+            }
         }
         "Q" {
             Write-Log "使用者正常結束程式" "INFO"
@@ -1163,16 +1340,7 @@ do {
                     Write-Host "包含帳號: $($SelectedGroup.AccountIndices -join ', ')" -ForegroundColor Gray
                     Write-Host ""
 
-                    foreach ($AccNum in $SelectedGroup.AccountIndices) {
-                        $AccountIndex = $AccNum - 1
-                        if ($AccountIndex -ge 0 -and $AccountIndex -lt $Accounts.Count) {
-                            $Account = $Accounts[$AccountIndex]
-                            Start-D2R -Username $Account.Username -Password $Account.Password -DisplayName $Account.DisplayName -Server $Account.Server -LaunchArgs $Account.LaunchArgs -D2RGamePath $Account.D2RGamePath -WindowsUser $Account.WindowsUser -WindowsPassword $Account.WindowsPassword -AccountNumber $AccNum
-                        }
-                    }
-                    Write-Host ""
-                    Write-Host "群組 '$($SelectedGroup.DisplayName)' 已啟動完畢！" -ForegroundColor Green
-                    Wait-AndReturn
+                    Start-D2RAccounts -AccountNumbers $SelectedGroup.AccountIndices -Label "群組 '$($SelectedGroup.DisplayName)'"
                 } else {
                     Write-Host ""
                     Write-Host "無效的群組編號！" -ForegroundColor Red
@@ -1181,11 +1349,7 @@ do {
             }
             # 檢查是否為帳號選擇 (1, 2, 3...)
             elseif ($Choice -match '^\d+$' -and [int]$Choice -ge 1 -and [int]$Choice -le $Accounts.Count) {
-                $AccountIndex = [int]$Choice - 1
-                $SelectedAccount = $Accounts[$AccountIndex]
-                Start-D2R -Username $SelectedAccount.Username -Password $SelectedAccount.Password -DisplayName $SelectedAccount.DisplayName -Server $SelectedAccount.Server -LaunchArgs $SelectedAccount.LaunchArgs -D2RGamePath $SelectedAccount.D2RGamePath -WindowsUser $SelectedAccount.WindowsUser -WindowsPassword $SelectedAccount.WindowsPassword -AccountNumber ([int]$Choice)
-                Write-Host ""
-                Wait-AndReturn
+                Start-D2RAccounts -AccountNumbers ([int]$Choice) -Label "帳號 $Choice"
             }
             # 無效選擇
             else {
