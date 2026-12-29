@@ -576,8 +576,24 @@ if ($LogRetentionDays -gt 0) {
 # ==========================================
 Write-Host "✓ 正在初始化 handle.exe..." -ForegroundColor Green
 try {
-    $InitResult = & $HandleExePath -accepteula 2>&1 | Out-Null
-    Write-Host "✓ handle.exe 初始化完成" -ForegroundColor Green
+    # 使用超時機制避免卡住（預設 5 秒）
+    $InitJob = Start-Job -ScriptBlock {
+        param($exe)
+        & $exe -accepteula 2>&1 | Out-Null
+    } -ArgumentList $HandleExePath
+
+    # 等待最多 5 秒，超時則終止
+    $JobResult = Wait-Job -Job $InitJob -Timeout 5
+
+    if ($null -eq $JobResult) {
+        # 超時發生
+        Stop-Job -Job $InitJob | Out-Null
+        Remove-Job -Job $InitJob | Out-Null
+        Write-Host "✓ handle.exe 初始化逾時（已跳過，不影響功能）" -ForegroundColor Yellow
+    } else {
+        Remove-Job -Job $InitJob | Out-Null
+        Write-Host "✓ handle.exe 初始化完成" -ForegroundColor Green
+    }
 } catch {
     Write-Host "警告: handle.exe 初始化時發生錯誤 (可能不影響正常使用)" -ForegroundColor Yellow
 }
