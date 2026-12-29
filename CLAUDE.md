@@ -129,6 +129,7 @@ DefaultServer=kr                    # 預設伺服器 (us/eu/kr)
 DefaultLaunchArgs=-mod YourMod -txt -w  # 預設啟動參數
 WindowInitDelay=3                   # 視窗初始化等待時間（秒）
 MenuReturnDelay=5                   # 操作完成後自動返回選單的倒數秒數
+CloseHandleAfterLaunch=true         # 全部開完後自動關閉最後一個 handle（預設 true）
 LogRetentionDays=30                 # 日誌保留天數（超過自動刪除）
 
 [Account1]

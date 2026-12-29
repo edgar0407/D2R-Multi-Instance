@@ -34,6 +34,8 @@ DefaultServer=kr
 DefaultLaunchArgs=-mod YourMod -txt -w
 # 遊戲視窗初始化等待時間 (秒)
 WindowInitDelay=3
+# 全部開完後，自動關閉最後一個遊戲的 handle (true/false，預設 true)
+CloseHandleAfterLaunch=true
 
 [Account1]
 Username=your_email@example.com
@@ -123,6 +125,15 @@ Accounts=1,2,3
 3. 等待指定秒數讓遊戲初始化（可在 config.ini 設定）
 4. 設定視窗標題為「D2R: 編號 - 顯示名稱」
 5. 繼續啟動下一個實例
+6. 全部開完後，關閉最後一個遊戲的 handle（可用 `CloseHandleAfterLaunch=false` 停用）
+
+## 常見問題
+
+### 用本工具開完小號後，Battle.net 開不了主帳
+1. 確認 `CloseHandleAfterLaunch` 沒有設為 `false`，或回選單按 `[C]` 再試一次。
+2. 如果 Battle.net 的按鈕顯示「正在進行遊戲」，是 Battle.net 自己偵測到遊戲已在執行，和 handle 無關，關閉 handle 也不會改變。實測中，小號有設定 `WindowsUser` 時會遇到，沒有設定時可以正常開啟。可以改用以下方式：
+   - 主帳也用本工具啟動
+   - 複製一份遊戲資料夾，讓主帳和小號使用不同資料夾，小號的路徑用 `D2RGamePath` 指定（有使用者回報這樣可以解決）
 
 ## 技術原理
 

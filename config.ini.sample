@@ -71,6 +71,11 @@ WindowInitDelay=3
 # 操作完成後自動返回選單的倒數秒數 (設為 0 則需手動按鍵)
 MenuReturnDelay=5
 
+# 全部開完後，自動關閉最後一個遊戲的 handle (true/false，預設 true)
+# 開啟後，不用回選單按 [C]，就能再用其他方式開下一個遊戲
+# 若 Battle.net 顯示「正在進行遊戲」，那是它自己的偵測，請看 README 的常見問題
+CloseHandleAfterLaunch=true
+
 # 日誌檔案保留天數 (超過此天數的日誌會自動刪除，設為 0 則不刪除)
 LogRetentionDays=30
 
