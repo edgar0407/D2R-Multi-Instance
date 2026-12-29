@@ -1,6 +1,7 @@
 # ==========================================
 # D2R 多開啟動器設定檔範本
 # 請把 config.ini.sample 更名為 config.ini 後再使用
+# 註解請寫在獨立一行，不要接在設定值後面
 # ==========================================
 
 # ==========================================
@@ -47,7 +48,10 @@ TempFilePath=Handle\handles_temp.txt
 #
 # 範例：
 #   DefaultLaunchArgs=-mod LiYuiMod -txt -w -ns
-#   DefaultLaunchArgs=-w -ns -lq  （低配電腦優化）
+#   DefaultLaunchArgs=-mod "My Mod" -txt -w
+#   （MOD 名稱含空格時要加引號）
+#   DefaultLaunchArgs=-w -ns -lq
+#   （低配電腦優化）
 # ==========================================
 
 [General]

@@ -39,17 +39,19 @@ WindowInitDelay=3
 Username=your_email@example.com
 Password=your_password
 DisplayName=帳號暱稱
-D2RGamePath=  # 可留空使用 DefaultD2RGamePath（如 D:\Diablo II Resurrected\D2R.exe）
-Server=kr  # 可留空使用 DefaultServer
-LaunchArgs=-mod YourMod -txt -w  # 可留空使用 DefaultLaunchArgs
+# 以下三項可留空，會使用 [General] 的預設值
+D2RGamePath=
+Server=kr
+LaunchArgs=-mod YourMod -txt -w
 
 # 使用不同 Windows 用戶啟動（可選，用於獨立遊戲設置）
 [Account2]
 Username=second@example.com
 Password=second_password
 DisplayName=獨立設置帳號
-WindowsUser=D2User  # Windows 本機用戶名
-WindowsPassword=windows_password  # Windows 本機密碼
+# Windows 本機用戶名與密碼
+WindowsUser=D2User
+WindowsPassword=windows_password
 # 此帳號會使用 C:\Users\D2User\Saved Games\... 的設置檔
 
 # 新增更多帳號，依序編號 Account3, Account4...
@@ -57,8 +59,14 @@ WindowsPassword=windows_password  # Windows 本機密碼
 # 群組設定 (選填)
 [Group1]
 DisplayName=全部帳號
-Accounts=1,2,3  # 要啟動的帳號編號，用逗號分隔
+# 要啟動的帳號編號，用逗號分隔
+Accounts=1,2,3
 ```
+
+**填寫注意事項**：
+- 註解請寫在獨立一行，尤其是密碼那一行（密碼可能含 `#`，所以整行都會當成密碼）
+- 帳號、密碼、路徑含空格時直接填，不用加引號
+- MOD 名稱含空格時要加引號，例如 `LaunchArgs=-mod "My Mod" -txt`
 
 ### 3. 執行
 
