@@ -39,7 +39,7 @@ TempFilePath=Handle\handles_temp.txt
 # - DefaultLaunchArgs: 預設啟動參數
 #
 # 常用啟動參數：
-#   -mod <名稱>    載入指定 MOD
+#   -mod <名稱>    載入指定 MOD（填 mods 底下的資料夾名稱，不是完整路徑）
 #   -txt           啟用 txt 檔讀取模式
 #   -w             視窗化模式（非全螢幕）
 #   -ns            靜音（關閉遊戲音效）

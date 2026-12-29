@@ -15,6 +15,7 @@
 
 ### 改善
 - Add - 全部開完後自動關閉最後一個 handle，不用再按 `[C]`；可用 `CloseHandleAfterLaunch=false` 停用 (#7)
+- Add - 啟動前檢查 MOD 是否存在，找不到時列出可用的 MOD (#8)
 - Add - 啟動前檢查遊戲路徑、伺服器與範例帳號，並指出 config.ini 的行號 (#6)
 - Add - 找不到 config.ini 時，偵測未改名或多了 .txt 的檔案 (#6)
 - Change - 有帳號啟動失敗時停在結果畫面，並顯示成功啟動的數量
