@@ -56,6 +56,11 @@ foreach ($Bat in "D2R_Launcher.bat", "D2R_Launcher_Debug.bat") {
     Assert "B04 $Bat 的版本號與主程式相同" ($BatVersions.Count -eq 1 -and $BatVersions[0] -eq $Version) "$BatVersions / $Version"
 }
 
+foreach ($Doc in @(@("README.md", '^# .+\((v[\d.]+)\)'), @("CHANGELOG.md", '(?m)^## \[(v[\d.]+)\]'), @("CLAUDE.md", '當前版本\*\*: (v[\d.]+)'))) {
+    $DocVersion = [regex]::Match([IO.File]::ReadAllText((Join-Path $Root $Doc[0])), $Doc[1]).Groups[1].Value
+    Assert "B04 $($Doc[0]) 的版本號與主程式相同" ($DocVersion -eq $Version) "$DocVersion / $Version"
+}
+
 # 範例裡的行尾註解會誤導使用者照抄
 $Sample = [IO.File]::ReadAllText((Join-Path $Root "config.ini.sample"))
 $ReadmeIni = @([regex]::Matches([IO.File]::ReadAllText((Join-Path $Root "README.md")), '(?s)```ini\r?\n(.*?)```') | ForEach-Object { $_.Groups[1].Value }) -join "`n"

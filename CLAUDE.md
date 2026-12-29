@@ -8,8 +8,8 @@
 ## 📋 專案概述
 
 **專案名稱**: D2R Multi-Instance Launcher (D2R 多開啟動器)
-**當前版本**: v1.1.0
-**最後更新**: 2025-12-27
+**當前版本**: v1.2.0
+**最後更新**: 2026-12-29
 **開發語言**: PowerShell 5.0+
 **目標平台**: Windows (繁體中文環境)
 
@@ -312,7 +312,16 @@ Co-Authored-By: Claude <noreply@anthropic.com>
 
 ## 🚀 版本歷史重點
 
-### v1.1.0 (2025-12-27) - 當前版本
+### v1.2.0 (2026-12-29) - 當前版本
+
+- ✨ `handle64.exe` 關不掉 handle 時，改用 Windows API（`HandleAPI`、`Close-GameHandle`）
+- ✨ 遊戲剛啟動、找不到 handle 時自動重試
+- ✨ 全部開完後自動關閉最後一個 handle（CloseHandleAfterLaunch 參數）
+- ✨ 啟動前檢查設定檔與 MOD
+- 🐛 修正設定檔行尾註解、啟動參數引號、email 遮罩
+- 🧪 新增回歸測試（`tests/Run-Tests.ps1`）
+
+### v1.1.0 (2025-12-27)
 
 **主要新增**:
 - ✨ 支援以不同 Windows 本機用戶啟動遊戲（WindowsUser 參數）
@@ -490,6 +499,6 @@ Co-Authored-By: Claude <noreply@anthropic.com>
 
 ---
 
-**文件最後更新**: 2025-12-21
+**文件最後更新**: 2026-12-29
 **文件版本**: 1.4
-**對應專案版本**: v1.1.0
+**對應專案版本**: v1.2.0
