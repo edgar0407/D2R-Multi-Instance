@@ -263,6 +263,9 @@ if ([string]::IsNullOrWhiteSpace($MenuReturnDelay) -or -not ($MenuReturnDelay -m
     $MenuReturnDelay = [int]$MenuReturnDelay
 }
 
+# 全部啟動後是否自動關閉最後一個 handle（向後相容：找不到則預設開啟）
+$CloseHandleAfterLaunch = "$($Config["General"]["CloseHandleAfterLaunch"])".Trim() -notmatch '^(false|0|no|off)$'
+
 # 讀取日誌保留天數（向後相容：找不到則預設 30 天）
 $LogRetentionDays = $Config["General"]["LogRetentionDays"]
 if ([string]::IsNullOrWhiteSpace($LogRetentionDays) -or -not ($LogRetentionDays -match '^\d+$')) {
@@ -778,6 +781,7 @@ Write-Log "DefaultServer: $(if($DefaultServer){$DefaultServer}else{'未設定'})
 Write-Log "DefaultLaunchArgs: $(if($DefaultLaunchArgs){$DefaultLaunchArgs}else{'未設定'})" "INFO"
 Write-Log "WindowInitDelay: $WindowInitDelay 秒" "INFO"
 Write-Log "MenuReturnDelay: $MenuReturnDelay 秒" "INFO"
+Write-Log "CloseHandleAfterLaunch: $CloseHandleAfterLaunch" "INFO"
 Write-Log "LogRetentionDays: $LogRetentionDays 天" "INFO"
 Write-Log "--- 帳號與群組 ---" "INFO"
 Write-Log "已載入帳號數: $($Accounts.Count)" "INFO"
@@ -1187,6 +1191,7 @@ function Start-D2RAccounts {
     param([int[]]$AccountNumbers, [string]$Label)
 
     $StartedCount = 0
+    $HandleStatus = ""
     foreach ($AccNum in $AccountNumbers) {
         $Account = $Accounts[$AccNum - 1]
         $Result = Start-D2R -Username $Account.Username -Password $Account.Password -DisplayName $Account.DisplayName -Server $Account.Server -LaunchArgs $Account.LaunchArgs -D2RGamePath $Account.D2RGamePath -WindowsUser $Account.WindowsUser -WindowsPassword $Account.WindowsPassword -AccountNumber $AccNum
@@ -1195,7 +1200,19 @@ function Start-D2RAccounts {
         } elseif ($Result -eq "HandleFailed") {
             Write-Host ""
             Write-Host "handle 無法關閉，其餘帳號不再嘗試" -ForegroundColor Red
+            $HandleStatus = "Failed"
             break
+        }
+    }
+
+    # 最後一個遊戲的 handle 沒有「下一次啟動」來關閉，不處理的話 Battle.net 會開不了其他帳號
+    if ($CloseHandleAfterLaunch -and $StartedCount -gt 0 -and $HandleStatus -ne "Failed") {
+        Write-Host ""
+        Write-Host "關閉最後一個遊戲的 handle..." -ForegroundColor Magenta
+        Write-Log "全部啟動後，關閉最後一個遊戲的 handle" "INFO"
+        $HandleStatus = Close-D2RHandles
+        if ($HandleStatus -ne "Closed") {
+            Write-Host "  [提示] 遊戲已啟動；若 Battle.net 開不了其他帳號，請回選單按 [C]" -ForegroundColor Yellow
         }
     }
 
@@ -1207,7 +1224,7 @@ function Start-D2RAccounts {
     }
 
     # 有失敗時停住，避免倒數結束後錯誤訊息被選單清掉
-    if ($StartedCount -eq $AccountNumbers.Count) {
+    if ($StartedCount -eq $AccountNumbers.Count -and $HandleStatus -ne "Failed") {
         Wait-AndReturn
     } else {
         Wait-AndReturn -Seconds 0
