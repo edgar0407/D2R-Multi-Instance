@@ -8,7 +8,7 @@
 ## 📋 專案概述
 
 **專案名稱**: D2R Multi-Instance Launcher (D2R 多開啟動器)
-**當前版本**: v1.2.0
+**當前版本**: b2.0.0
 **最後更新**: 2026-12-29
 **開發語言**: PowerShell 5.0+
 **目標平台**: Windows (繁體中文環境)
@@ -267,6 +267,19 @@ function Mask-Email {
 - 所有功能至少相容 Windows 10、Windows 11 的家用版、專業版與 OEM 版本
 - 只能使用 Windows 內建 PowerShell 5.1 支援的語法
 
+### 模組（lib/）
+
+| 檔案 | 內容 |
+|---|---|
+| `Setup.ps1` | 改寫 `config.ini`、設定精靈、安裝 handle64 |
+| `Secrets.ps1` | 用 `ConvertFrom-SecureString` 加密保存密碼與 Token |
+| `Token.ps1` | Token 登入與排隊，做法參考 Diablo2RLoader（MIT） |
+| `Settings.ps1` | 替換遊戲 `Settings.json` |
+| `Report.ps1` | 診斷報告與遮蔽個資 |
+
+- 不要使用 Windows 憑證管理員 API：2026-12-29 實測檔案一建立就被移除，疑似防毒誤判
+- 測試必須隔離登錄檔、剪貼簿、瀏覽器與遊戲存檔；沒有隔離時測試程式會停止
+
 ### 檔案編碼規範
 
 | 檔案類型 | 編碼格式 | 原因 |
@@ -279,7 +292,7 @@ function Mask-Email {
 ### 安全性考量
 
 ⚠️ **重要警告**:
-- `config.ini` 中的帳號密碼以**明文**儲存
+- 密碼與 Token 加密保存在 `secrets.json`（DPAPI，只有同一台電腦的同一個 Windows 帳號能解密）；兩個檔案都不可上傳
 - 此檔案不應上傳至公開的版本控制系統
 - `.gitignore` 已包含 `config.ini`
 - 僅供個人學習測試使用

@@ -1,6 +1,6 @@
 ﻿# ==========================================
 # D2R 多開啟動器
-# 版本: v1.2.0
+# 版本: b2.0.0
 # 更新日期: 2026-12-29
 # ==========================================
 
@@ -11,7 +11,7 @@ param(
 )
 
 # 版本資訊
-$script:Version = "v1.2.0"
+$script:Version = "b2.0.0"
 
 # 設定全域除錯模式
 $script:DebugMode = $Debug
@@ -108,25 +108,18 @@ if ($script:DebugMode) {
 $ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $ConfigPath = Join-Path $ScriptDir "config.ini"
 
-if (-not (Test-Path $ConfigPath)) {
-    Write-Host "錯誤: 找不到設定檔 config.ini" -ForegroundColor Red
-    Write-Host "請確認 $ConfigPath 存在" -ForegroundColor Red
-
-    # 常見情況：忘記改名，或 Windows 隱藏副檔名導致實際檔名多了 .txt
-    foreach ($WrongName in @("config.ini.txt", "config.ini.sample.txt", "config.ini.sample")) {
-        if (Test-Path -LiteralPath (Join-Path $ScriptDir $WrongName)) {
-            Write-Host ""
-            Write-Host "找到 $WrongName，請把它改名為 config.ini" -ForegroundColor Yellow
-            Write-Host "（請先在檔案總管開啟「檢視 → 副檔名」，才看得到完整檔名）" -ForegroundColor Yellow
-            break
-        }
+# 載入功能模組
+foreach ($Module in "Setup", "Secrets", "Token", "Settings", "Report") {
+    $ModulePath = Join-Path $ScriptDir "lib\$Module.ps1"
+    if (-not (Test-Path -LiteralPath $ModulePath)) {
+        Write-Host "錯誤: 找不到 lib\$Module.ps1，請重新下載並解壓縮完整的檔案" -ForegroundColor Red
+        Write-Host "      如果是剛剛消失的，請查看防毒軟體的紀錄" -ForegroundColor Red
+        Write-Host ""
+        Read-Host "按 Enter 鍵退出"
+        exit 1
     }
-    Write-Host ""
-    Read-Host "按 Enter 鍵退出"
-    exit 1
+    . $ModulePath
 }
-
-Write-Host "✓ 正在讀取設定檔..." -ForegroundColor Green
 
 # 去除行尾註解（空白後的 #）
 function Remove-InlineComment {
@@ -185,7 +178,35 @@ function Read-IniFile {
     return $Ini
 }
 
+if (-not (Test-Path $ConfigPath)) {
+    Write-Host "找不到設定檔 config.ini" -ForegroundColor Yellow
+
+    # 常見情況：忘記改名，或 Windows 隱藏副檔名導致實際檔名多了 .txt
+    foreach ($WrongName in @("config.ini.txt", "config.ini.sample.txt")) {
+        if (Test-Path -LiteralPath (Join-Path $ScriptDir $WrongName)) {
+            Write-Host ""
+            Write-Host "找到 $WrongName，請把它改名為 config.ini" -ForegroundColor Yellow
+            Write-Host "（請先在檔案總管開啟「檢視 → 副檔名」，才看得到完整檔名）" -ForegroundColor Yellow
+            Write-Host ""
+            Read-Host "按 Enter 鍵退出"
+            exit 1
+        }
+    }
+    $Ready = Start-SetupWizard $ConfigPath
+    if (-not $Ready) {
+        Write-Host ""
+        Read-Host "按 Enter 鍵退出"
+        exit 1
+    }
+}
+
+Write-Host "✓ 正在讀取設定檔..." -ForegroundColor Green
 $Config = Read-IniFile -FilePath $ConfigPath
+
+# 將明文密碼加密保存（可用 ProtectPasswords=false 停用）
+if ("$($Config["General"]["ProtectPasswords"])" -notmatch '^(false|0|no|off)$') {
+    Protect-ConfigSecrets -Config $Config -Path $ConfigPath
+}
 
 # ==========================================
 # 載入路徑設定
@@ -295,11 +316,19 @@ foreach ($Section in $AccountSections) {
     $D2RGamePath = $Config[$Section]["D2RGamePath"]
     $WindowsUser = $Config[$Section]["WindowsUser"]
     $WindowsPassword = $Config[$Section]["WindowsPassword"]
+    $SettingsProfile = "$($Config[$Section]["SettingsProfile"])".Trim()
+    $LoginMethod = "$($Config[$Section]["LoginMethod"])".Trim()
+    if (-not $LoginMethod) { $LoginMethod = "$($Config["General"]["DefaultLoginMethod"])".Trim() }
+    $LoginMethod = if ($LoginMethod -eq "Token") { "Token" } else { "Password" }   # 填錯時由設定檢查提醒
+
+    # 設定檔沒有明文密碼時，使用加密保存的密碼
+    if ([string]::IsNullOrWhiteSpace($Password) -and $Username) { $Password = Get-Secret "password" $Username }
+    if ([string]::IsNullOrWhiteSpace($WindowsPassword) -and $WindowsUser) { $WindowsPassword = Get-Secret "windows" $WindowsUser }
 
     # 驗證必要欄位：Username, Password (Server 改為選填)
     $MissingFields = @()
     if ([string]::IsNullOrWhiteSpace($Username)) { $MissingFields += "Username" }
-    if ([string]::IsNullOrWhiteSpace($Password)) { $MissingFields += "Password" }
+    # 沒有密碼仍然載入，才能在選單重新輸入（例如換過電腦，保存的密碼無法解密）
 
     if ($MissingFields.Count -gt 0) {
         $ErrorMsg = "[$Section] 缺少必要欄位: $($MissingFields -join ', ')"
@@ -340,17 +369,22 @@ foreach ($Section in $AccountSections) {
     $Account = @{
         Section = $Section
         Username = $Username.Trim()
-        Password = $Password.Trim()
+        Password = "$Password".Trim()
         DisplayName = $DisplayName.Trim()
         Server = if ($Server) { $Server.Trim() } else { "" }
         LaunchArgs = if ($LaunchArgs) { $LaunchArgs.Trim() } else { "" }
         D2RGamePath = $D2RGamePath
         WindowsUser = if ($WindowsUser) { $WindowsUser.Trim() } else { "" }
         WindowsPassword = if ($WindowsPassword) { $WindowsPassword.Trim() } else { "" }
+        LoginMethod = $LoginMethod
+        SettingsProfile = $SettingsProfile
         IsValid = $true
     }
     $Accounts += $Account
 }
+
+# 有任何帳號指定畫質檔時，才會替換遊戲設定
+$script:UseProfiles = @($Accounts | Where-Object { $_.SettingsProfile }).Count -gt 0
 
 # 將無效帳號資訊存為全域變數供選單使用
 $script:InvalidAccounts = $InvalidAccounts
@@ -516,10 +550,35 @@ function Get-ConfigProblems {
         }
 
         foreach ($Key in @("Password", "WindowsPassword")) {
-            if ($Account[$Key] -match '\s#') {
+            if ("$($Config[$Section][$Key])" -match '\s#') {
                 $Where = & $FindLine @("$Section|$Key")
-                $Problems += "${Where}: 含有「空白 + #」，會整段當成密碼；如果是註解，請移到獨立一行"
+                $Problems += "${Where}: 含有「空白 + #」，會整段當成密碼；如果是註解，請移到獨立一行；如果真的是密碼，請在選單按 [N] 輸入"
             }
+        }
+
+        $Method = "$($Config[$Section]["LoginMethod"])$(if (-not $Config[$Section]["LoginMethod"]) { $Config["General"]["DefaultLoginMethod"] })".Trim()
+        if ($Method -and $Method -notin "Password", "Token") {
+            $Where = & $FindLine @("$Section|LoginMethod", "General|DefaultLoginMethod")
+            $Problems += "${Where}: 「$Method」無效，只能填 Password 或 Token"
+        }
+        if ($Account.LoginMethod -eq "Token") {
+            $TokenAge = Get-SecretAge "token" $Account.Username
+            if ($null -eq $TokenAge) {
+                $Problems += "[$Section] 設定用 Token 登入，但還沒有 Token，請在選單按 [T] 取得"
+            } elseif ($TokenAge -ge $script:TokenWarnDays) {
+                $Problems += "[$Section] 的 Token 已經 $TokenAge 天沒更新，登入失敗時請在選單按 [T] 更新"
+            }
+        }
+        if ($Account.LoginMethod -ne "Token" -and -not $Account.Password) {
+            $Problems += "[$Section] 沒有密碼，請在選單按 [N] 輸入，或改用 Token 登入"
+        }
+        if ($Account.SettingsProfile -and -not (Test-ProfileName $Account.SettingsProfile)) {
+            $Where = & $FindLine @("$Section|SettingsProfile")
+            $Problems += "${Where}: 畫質檔名稱不能包含 \ / : * ? `" < > | [ ]，也不能以 _ 或 . 開頭"
+        }
+        if ($Account.WindowsUser -and -not $Account.WindowsPassword) {
+            $Where = & $FindLine @("$Section|WindowsUser")
+            $Problems += "${Where}: 沒有這個 Windows 用戶的密碼，會改用目前的用戶啟動"
         }
 
         if ($Account.Server -and -not $ServerAddresses.ContainsKey($Account.Server.ToLower())) {
@@ -801,6 +860,12 @@ function Set-NewD2RWindowTitle {
 # ==========================================
 # 檢查必要檔案是否存在
 # ==========================================
+if (-not (Test-Path $HandleExePath)) {
+    Write-Host "找不到 handle64.exe，多開需要這個微軟的免費工具" -ForegroundColor Yellow
+    if ((Read-Host "要從微軟網站自動下載嗎？使用即表示同意 Sysinternals 授權條款 (Y/N)") -match '^[Yy]') {
+        Install-HandleTool $HandleExePath | Out-Null
+    }
+}
 if (-not (Test-Path $HandleExePath)) {
     Write-Host "錯誤: 找不到 handle64.exe，路徑: $HandleExePath" -ForegroundColor Red
     Write-Host ""
@@ -1251,7 +1316,8 @@ function Close-D2RHandles {
 
 # ==========================================
 # 函數: 啟動 D2R
-# 回傳: "Started" 已啟動 / "Failed" 此帳號啟動失敗 / "HandleFailed" handle 關不掉，後續帳號也無法啟動
+# 回傳: "Started" 已啟動 / "Failed" 此帳號啟動失敗
+#       "HandleFailed" handle 關不掉 / "TokenFailed" 上一個遊戲還沒登入（這兩種後續帳號也無法啟動）
 # ==========================================
 function Start-D2R {
     param(
@@ -1263,8 +1329,14 @@ function Start-D2R {
         [string]$D2RGamePath = "",
         [string]$WindowsUser = "",
         [string]$WindowsPassword = "",
-        [int]$AccountNumber = 0
+        [int]$AccountNumber = 0,
+        [string]$LoginMethod = "Password",
+        [string]$SettingsProfile = ""
     )
+
+    # Token 存放在目前的 Windows 用戶，因此不能用其他用戶啟動
+    $UserIgnored = $WindowsUser -and $LoginMethod -eq "Token"
+    if ($UserIgnored) { $WindowsUser = ""; $WindowsPassword = "" }
 
     Write-Host ""
     Write-Host "================================================" -ForegroundColor Cyan
@@ -1291,7 +1363,27 @@ function Start-D2R {
         return "Failed"
     }
 
+    $Token = $null
+    if ($LoginMethod -eq "Token") {
+        $Token = Get-Secret "token" $Username
+        if (-not $Token) {
+            Write-Host "  [錯誤] 這個帳號還沒有 Token，請在選單按 [T] 取得" -ForegroundColor Red
+            Write-Log "沒有 Token - $DisplayName" "ERROR"
+            return "Failed"
+        }
+    } elseif (-not $Password) {
+        Write-Host "  [錯誤] 這個帳號沒有密碼，請在選單按 [N] 輸入，或改用 Token 登入" -ForegroundColor Red
+        Write-Log "沒有密碼 - $DisplayName" "ERROR"
+        return "Failed"
+    }
+    if ($UserIgnored) {
+        Write-Host "  [提示] Token 登入會使用目前的 Windows 用戶；要獨立畫質請設定 SettingsProfile" -ForegroundColor Yellow
+    }
+
     try {
+        # 上一個用 Token 的遊戲要先登入，否則會登入錯帳號
+        if (-not (Wait-PendingToken)) { return "TokenFailed" }
+
         # 先檢查並關閉 handle (允許新實例啟動)
         Write-Host "  [執行] 檢查並關閉 handle..." -ForegroundColor White
         if ((Close-D2RHandles) -eq "Failed") {
@@ -1304,12 +1396,25 @@ function Start-D2R {
         $WindowsBeforeLaunch = Get-D2RWindowHandles
         Write-Host "  [偵測] 啟動前已有 $($WindowsBeforeLaunch.Count) 個 D2R 視窗" -ForegroundColor Gray
 
+        # 其他 Windows 用戶有自己的遊戲設定，不需要替換
+        if ($script:UseProfiles -and -not ($WindowsUser -and $WindowsPassword)) {
+            if (-not (Use-SettingsProfile -Name $SettingsProfile -LaunchArgs $LaunchArgs -D2RGamePath $D2RGamePath)) { return "Failed" }
+        }
+
         # 構建遊戲啟動參數列表
         $ArgsList = @()
-        $ArgsList += "-username"
-        $ArgsList += ConvertTo-QuotedArgument $Username
-        $ArgsList += "-password"
-        $ArgsList += ConvertTo-QuotedArgument $Password
+        if ($Token) {
+            Set-GameToken -Token $Token -Server $Server
+            $ArgsList += "-uid"
+            $ArgsList += "osi"
+            Write-Host "  [登入] 使用 Token" -ForegroundColor Cyan
+            Write-Log "使用 Token 登入" "INFO"
+        } else {
+            $ArgsList += "-username"
+            $ArgsList += ConvertTo-QuotedArgument $Username
+            $ArgsList += "-password"
+            $ArgsList += ConvertTo-QuotedArgument $Password
+        }
 
         # 除錯模式才顯示敏感資訊
         if ($script:DebugMode) {
@@ -1321,7 +1426,9 @@ function Start-D2R {
         }
 
         # 加入伺服器地址
-        if ($Server -and $ServerAddresses.ContainsKey($Server.ToLower())) {
+        if ($Token) {
+            Write-Log "伺服器: $Server" "INFO"
+        } elseif ($Server -and $ServerAddresses.ContainsKey($Server.ToLower())) {
             $ServerAddress = $ServerAddresses[$Server.ToLower()]
             $ArgsList += "-address"
             $ArgsList += $ServerAddress
@@ -1394,6 +1501,10 @@ function Start-D2R {
             }
         }
 
+        if ($Token -and $ProcessInfo) {
+            Set-PendingToken -ProcessID $ProcessInfo.Id -DisplayName $DisplayName
+        }
+
         # 啟動完成
         Write-Host "================================================" -ForegroundColor Cyan
         return "Started"
@@ -1415,13 +1526,16 @@ function Start-D2RAccounts {
     $HandleStatus = ""
     foreach ($AccNum in $AccountNumbers) {
         $Account = $Accounts[$AccNum - 1]
-        $Result = Start-D2R -Username $Account.Username -Password $Account.Password -DisplayName $Account.DisplayName -Server $Account.Server -LaunchArgs $Account.LaunchArgs -D2RGamePath $Account.D2RGamePath -WindowsUser $Account.WindowsUser -WindowsPassword $Account.WindowsPassword -AccountNumber $AccNum
+        $Result = Start-D2R -Username $Account.Username -Password $Account.Password -DisplayName $Account.DisplayName -Server $Account.Server -LaunchArgs $Account.LaunchArgs -D2RGamePath $Account.D2RGamePath -WindowsUser $Account.WindowsUser -WindowsPassword $Account.WindowsPassword -AccountNumber $AccNum -LoginMethod (Get-LoginMethod $Account) -SettingsProfile $Account.SettingsProfile
         if ($Result -eq "Started") {
             $StartedCount++
         } elseif ($Result -eq "HandleFailed") {
             Write-Host ""
             Write-Host "handle 無法關閉，其餘帳號不再嘗試" -ForegroundColor Red
             $HandleStatus = "Failed"
+            break
+        } elseif ($Result -eq "TokenFailed") {
+            Write-Host "其餘帳號不再嘗試，登入上一個遊戲後再重新選擇" -ForegroundColor Red
             break
         }
     }
@@ -1435,6 +1549,16 @@ function Start-D2RAccounts {
         if ($HandleStatus -ne "Closed") {
             Write-Host "  [提示] 遊戲已啟動；若 Battle.net 開不了其他帳號，請回選單按 [C]" -ForegroundColor Yellow
         }
+    }
+
+    # 還原主設定，之後從 Battle.net 開遊戲才不會用到小號的畫質
+    if ($script:ActiveProfile -and $script:ActiveProfile -ne $script:DefaultProfile) {
+        Use-SettingsProfile -Name "" -LaunchArgs $Account.LaunchArgs -D2RGamePath $Account.D2RGamePath | Out-Null
+    }
+
+    if ($script:PendingToken) {
+        Write-Host ""
+        Write-Host "請先讓「$($script:PendingToken.DisplayName)」登入到角色畫面，再用其他方式開遊戲" -ForegroundColor Yellow
     }
 
     Write-Host ""
@@ -1491,6 +1615,10 @@ function Show-Menu {
         Write-Host "  [$($i + 1)] " -NoNewline -ForegroundColor White
         Write-Host "$ServerName" -NoNewline -ForegroundColor Cyan
         Write-Host " - $($Accounts[$i].DisplayName)" -NoNewline -ForegroundColor Yellow
+        if ((Get-LoginMethod $Accounts[$i]) -eq "Token") {
+            $TokenAge = Get-SecretAge "token" $Accounts[$i].Username
+            Write-Host $(if ($null -eq $TokenAge) { " [Token: 未設定]" } else { " [Token: $TokenAge 天前]" }) -NoNewline -ForegroundColor DarkCyan
+        }
         if ($WinUserDisplay) {
             Write-Host "$WinUserDisplay" -ForegroundColor Magenta
         } else {
@@ -1524,6 +1652,13 @@ function Show-Menu {
     Write-Host ""
     Write-Host "  [A] 啟動所有有效帳號" -ForegroundColor Green
     Write-Host "  [C] 僅關閉 Handles (不啟動遊戲)" -ForegroundColor Magenta
+    Write-Host ""
+    Write-Host "  [L] 切換登入方式（目前: $(Get-LoginOverrideText)）" -ForegroundColor White
+    Write-Host "  [T] 取得或更新 Token" -ForegroundColor White
+    Write-Host "  [N] 新增帳號或修改密碼" -ForegroundColor White
+    Write-Host "  [K] 查看或刪除已保存的密碼與 Token" -ForegroundColor White
+    Write-Host "  [S] 儲存畫質檔" -ForegroundColor White
+    Write-Host "  [D] 產生診斷報告" -ForegroundColor White
     Write-Host "  [Q] 退出" -ForegroundColor Red
     Write-Host ""
     Write-Host "========================================" -ForegroundColor Cyan
@@ -1562,6 +1697,28 @@ do {
                 Wait-AndReturn
             }
         }
+        "L" { Switch-LoginOverride }
+        "T" {
+            $Number = if ($Accounts.Count -eq 1) { "1" } else { (Read-Host "要更新哪個帳號的 Token（輸入編號，直接按 Enter 取消）").Trim() }
+            if ($Number -match '^\d{1,4}$' -and [int]$Number -ge 1 -and [int]$Number -le $Accounts.Count) {
+                Update-AccountToken $Accounts[[int]$Number - 1] | Out-Null
+                Wait-AndReturn -Seconds 0
+            }
+        }
+        "N" {
+            Write-Host ""
+            if (Add-AccountInteractive $ConfigPath) {
+                Write-Host "重新載入設定..." -ForegroundColor Green
+                Write-Log "帳號設定已變更，重新載入" "INFO"
+                $ReloadArgs = @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $PSCommandPath, "-AlreadyElevated")
+                if ($script:DebugMode) { $ReloadArgs += "-Debug" }
+                & (Get-Process -Id $PID).Path $ReloadArgs
+                exit $LASTEXITCODE
+            }
+        }
+        "K" { Show-SecretMenu; Wait-AndReturn -Seconds 0 }
+        "S" { Save-SettingsProfile; Wait-AndReturn -Seconds 0 }
+        "D" { New-DiagnosticReport; Wait-AndReturn -Seconds 0 }
         "Q" {
             Write-Log "使用者正常結束程式" "INFO"
             Write-Log "========== 程式結束 ==========" "INFO"

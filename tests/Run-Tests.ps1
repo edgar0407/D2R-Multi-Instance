@@ -8,7 +8,7 @@ param([switch]$KeepFiles)   # 保留暫存檔，方便查問題
 
 # 啟動器使用 Windows 內建的 PowerShell 5.1，因此必須用同一版本測試
 if ($PSVersionTable.PSVersion.Major -ne 5) {
-    & "$env:WINDIR\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File $PSCommandPath -KeepFiles:$KeepFiles
+    & "$env:WINDIR\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File $PSCommandPath $(if ($KeepFiles) { "-KeepFiles" })
     exit $LASTEXITCODE
 }
 
@@ -40,23 +40,27 @@ Write-Host "$($OS.Caption) $($OS.Version) $($OS.OSArchitecture)、PowerShell $($
 Write-Host "`n一、檔案檢查"
 # ==========================================
 $Code = [IO.File]::ReadAllText($Launcher)
-$Tokens = $null; $ParseErrors = $null
-$Ast = [Management.Automation.Language.Parser]::ParseFile($Launcher, [ref]$Tokens, [ref]$ParseErrors)
-Assert "B01 主程式在 PowerShell 5.1 沒有語法錯誤" ($ParseErrors.Count -eq 0) "$ParseErrors"
-
-$Bytes = [IO.File]::ReadAllBytes($Launcher)
-Assert "B02 主程式是 UTF-8 with BOM" ($Bytes[0] -eq 0xEF -and $Bytes[1] -eq 0xBB -and $Bytes[2] -eq 0xBF)
+$CodeOnly = ""
+$AllAst = @()
+foreach ($File in @(Get-Item $Launcher) + @(Get-ChildItem (Join-Path $Root "lib") -Filter *.ps1)) {
+    $Tokens = $null; $ParseErrors = $null
+    $AllAst += [Management.Automation.Language.Parser]::ParseFile($File.FullName, [ref]$Tokens, [ref]$ParseErrors)
+    Assert "B01 $($File.Name) 在 PowerShell 5.1 沒有語法錯誤" ($ParseErrors.Count -eq 0) "$ParseErrors"
+    $Bytes = [IO.File]::ReadAllBytes($File.FullName)
+    Assert "B02 $($File.Name) 是 UTF-8 with BOM" ($Bytes[0] -eq 0xEF -and $Bytes[1] -eq 0xBB -and $Bytes[2] -eq 0xBF)
+    $CodeOnly += ($Tokens | Where-Object { $_.Kind -ne 'Comment' } | ForEach-Object { $_.Text }) -join ' '
+}
 
 $Version = [regex]::Match($Code, '\$script:Version = "(.+?)"').Groups[1].Value
 Assert "B04 主程式開頭的版本號一致" ($Code.Contains("# 版本: $Version"))
 foreach ($Bat in "D2R_Launcher.bat", "D2R_Launcher_Debug.bat") {
     $BatBytes = [IO.File]::ReadAllBytes((Join-Path $Root $Bat))
     Assert "B03 $Bat 只有 ASCII 字元" (@($BatBytes | Where-Object { $_ -gt 127 }).Count -eq 0)
-    $BatVersions = @([regex]::Matches([Text.Encoding]::ASCII.GetString($BatBytes), 'v\d+\.\d+\.\d+') | ForEach-Object { $_.Value } | Select-Object -Unique)
+    $BatVersions = @([regex]::Matches([Text.Encoding]::ASCII.GetString($BatBytes), '[vb]\d+\.\d+\.\d+') | ForEach-Object { $_.Value } | Select-Object -Unique)
     Assert "B04 $Bat 的版本號與主程式相同" ($BatVersions.Count -eq 1 -and $BatVersions[0] -eq $Version) "$BatVersions / $Version"
 }
 
-foreach ($Doc in @(@("README.md", '^# .+\((v[\d.]+)\)'), @("CHANGELOG.md", '(?m)^## \[(v[\d.]+)\]'), @("CLAUDE.md", '當前版本\*\*: (v[\d.]+)'))) {
+foreach ($Doc in @(@("README.md", '^# .+\(([vb][\d.]+)\)'), @("CHANGELOG.md", '(?m)^## \[([vb][\d.]+)\]'), @("CLAUDE.md", '當前版本\*\*: ([vb][\d.]+)'))) {
     $DocVersion = [regex]::Match([IO.File]::ReadAllText((Join-Path $Root $Doc[0])), $Doc[1]).Groups[1].Value
     Assert "B04 $($Doc[0]) 的版本號與主程式相同" ($DocVersion -eq $Version) "$DocVersion / $Version"
 }
@@ -64,7 +68,7 @@ foreach ($Doc in @(@("README.md", '^# .+\((v[\d.]+)\)'), @("CHANGELOG.md", '(?m)
 # 主程式改了卻沿用已發布的版本號，使用者會分不出新舊版
 if ((Test-Path (Join-Path $Root ".git")) -and (Get-Command git -ErrorAction SilentlyContinue)) {
     $Released = [bool](git -C $Root tag --list $Version)
-    if ($Released) { git -C $Root diff --quiet $Version -- D2R_Launcher.ps1 }
+    if ($Released) { git -C $Root diff --quiet $Version -- D2R_Launcher.ps1 lib }
     Assert "B13 主程式修改後有更新版本號" (-not $Released -or $LASTEXITCODE -eq 0) "$Version 已經發布，但主程式內容不同，請更新版本號"
 } else {
     Write-Host "  [略過] B13 需要 git 才能比對已發布的版本" -ForegroundColor Yellow
@@ -80,17 +84,20 @@ foreach ($Doc in @(@("config.ini.sample", $Sample), @("README.md", $ReadmeIni)))
 
 # Windows 11 已移除 wmic；家用版沒有 lusrmgr、gpedit；其餘是 PowerShell 6 以上才有的功能
 $Forbidden = 'wmic|lusrmgr|gpedit|secpol|Get-LocalUser|Get-WmiObject|pwsh|ForEach-Object\s+-Parallel|-AsHashtable|Test-Json|-SkipCertificateCheck'
-$CodeOnly = ($Tokens | Where-Object { $_.Kind -ne 'Comment' } | ForEach-Object { $_.Text }) -join ' '
 $Hit = [regex]::Match($CodeOnly, $Forbidden)
 Assert "C01 沒有使用部分 Windows 版本缺少的功能" (-not $Hit.Success) $Hit.Value
-$ScriptReplace = $Ast.FindAll({ param($Node) $Node -is [Management.Automation.Language.BinaryExpressionAst] -and "$($Node.Operator)" -match 'replace' -and $Node.Right.Extent.Text -match '\{\s*param' }, $true)
+$ScriptReplace = $AllAst.FindAll({ param($Node) $Node -is [Management.Automation.Language.BinaryExpressionAst] -and "$($Node.Operator)" -match 'replace' -and $Node.Right.Extent.Text -match '\{\s*param' }, $true)
+Assert "B14 沒有使用讀取 Windows 憑證的 API（防毒軟體會刪除檔案）" ($CodeOnly -notmatch 'CredRead|CredEnumerate|advapi32')
 Assert "C02 沒有使用 -replace 搭配 script block（5.1 不支援）" ($ScriptReplace.Count -eq 0)
 
 # ==========================================
 Write-Host "`n二、函數檢查"
 # ==========================================
+$ScriptDir = Join-Path $Work "unit"
+New-Item -ItemType Directory -Force $ScriptDir | Out-Null
+foreach ($Name in "Setup", "Secrets", "Token", "Settings", "Report") { . (Join-Path $Root "lib\$Name.ps1") }
 foreach ($Name in "Mask-Email", "Remove-InlineComment", "ConvertTo-QuotedArgument") {
-    $Function = $Ast.Find({ param($Node) $Node -is [Management.Automation.Language.FunctionDefinitionAst] -and $Node.Name -eq $Name }, $true)
+    $Function = $AllAst[0].Find({ param($Node) $Node -is [Management.Automation.Language.FunctionDefinitionAst] -and $Node.Name -eq $Name }, $true)
     . ([scriptblock]::Create($Function.Extent.Text))
 }
 function Assert-Equal {
@@ -104,6 +111,36 @@ Assert-Equal "B07 密碼保留 #" (Remove-InlineComment "Password" "ab #1") "ab 
 Assert-Equal "B07 顯示名稱保留 #1" (Remove-InlineComment "DisplayName" "大號 #1") "大號 #1"
 Assert-Equal "B07 顯示名稱去除註解" (Remove-InlineComment "DisplayName" "大號 # 說明") "大號"
 
+# Token 網址格式
+$SampleToken = "KR-0123456789abcdef0123456789abcdef-123456789"
+Assert-Equal "F10 從網址取出 Token" (Get-TokenFromText " http://localhost:0/?ST=$SampleToken&accountId=1 ") $SampleToken
+Assert-Equal "F10 直接貼上 Token" (Get-TokenFromText $SampleToken) $SampleToken
+foreach ($Text in "", "https://us.battle.net/login/en/", "http://localhost:0/?ST=", "hello world") { Assert "F10 拒絕錯誤內容「$Text」" ($null -eq (Get-TokenFromText $Text)) }
+
+# 設定檔編輯：只改指定的值，其他內容與編碼不變
+$IniPath = Join-Path $ScriptDir "t.ini"
+foreach ($Bom in $false, $true) {
+    [IO.File]::WriteAllText($IniPath, "# 說明`r`n[Account1]`r`nUsername=a`r`nPassword=old`r`n# Password=x`r`n`r`n[Account2]`r`nUsername=b`r`n", (New-Object Text.UTF8Encoding $Bom))
+    $null = Set-IniValue $IniPath "Account1" "Password" ""
+    $null = Set-IniValue $IniPath "Account2" "LoginMethod" "Token"
+    $null = Set-IniValue $IniPath "Group1" "Accounts" "1,2"
+    Assert-Equal "F11 修改設定檔 (BOM=$Bom)" ([IO.File]::ReadAllText($IniPath)) "# 說明`r`n[Account1]`r`nUsername=a`r`nPassword=`r`n# Password=x`r`n`r`n[Account2]`r`nUsername=b`r`nLoginMethod=Token`r`n`r`n[Group1]`r`nAccounts=1,2`r`n"
+    Assert "F11 保留原本的 BOM (BOM=$Bom)" (([IO.File]::ReadAllBytes($IniPath)[0] -eq 0xEF) -eq $Bom)
+}
+[IO.File]::WriteAllBytes($IniPath, [byte[]](0x5B, 0x41, 0x5D, 0x0D, 0x0A, 0x4E, 0x3D, 0xA4, 0xA4))   # Big5
+$Before = [Convert]::ToBase64String([IO.File]::ReadAllBytes($IniPath))
+$BigResult = Set-IniValue $IniPath "A" "N" "x" 6>$null
+Assert "F11 非 UTF-8 的設定檔不改寫，避免中文損壞" (-not $BigResult -and [Convert]::ToBase64String([IO.File]::ReadAllBytes($IniPath)) -eq $Before)
+
+# 加密保存
+$Tricky = 'p w"#1\中文'
+Assert "F12 特殊字元加密後能完整讀回" ((Save-Secret "password" "A@b.co" $Tricky) -and (Get-Secret "password" " a@B.CO") -ceq $Tricky)
+Assert "F12 檔案沒有明文" (-not [IO.File]::ReadAllText($script:SecretFile).Contains("p w"))
+[IO.File]::WriteAllText($script:SecretFile, "{ broken")
+$BrokenResult = Save-Secret "password" "c@d.co" "x" 6>$null
+Assert "F12 檔案損壞時不覆蓋" (-not $BrokenResult -and [IO.File]::ReadAllText($script:SecretFile) -eq "{ broken")
+foreach ($Case in @(@("小號", $true), @("Low 1", $true), @("..\x", $false), @("_default", $false), @("a/b", $false), @("", $false))) { Assert "F13 畫質檔名稱「$($Case[0])」" ((Test-ProfileName $Case[0]) -eq $Case[1]) }
+
 # ==========================================
 Write-Host "`n三、執行主程式（假遊戲、假 handle64）"
 # ==========================================
@@ -111,8 +148,8 @@ New-Item -ItemType Directory -Force $Work | Out-Null
 $FakeGame = Join-Path $Work "FakeGame.exe"
 
 # 假遊戲：顯示視窗、記錄啟動參數，並建立真正的 Windows event handle
-# game.txt: handle 延遲秒數（-1 = 不建立）,存活秒數
-Add-Type -OutputAssembly $FakeGame -OutputType WindowsApplication -ReferencedAssemblies System.Windows.Forms, System.Drawing -TypeDefinition @'
+# game.txt: handle 延遲秒數（-1 = 不建立）,存活秒數,Token 登入秒數（-1 = 不登入）
+Add-Type -OutputAssembly $FakeGame -OutputType WindowsApplication -ReferencedAssemblies System.Windows.Forms, System.Drawing, System.Security -TypeDefinition @'
 using System;
 using System.IO;
 using System.Runtime.InteropServices;
@@ -127,6 +164,15 @@ class FakeGame {
         double delay = double.Parse(cfg[0]), life = double.Parse(cfg[1]);
         int pid = System.Diagnostics.Process.GetCurrentProcess().Id;
         File.WriteAllLines(dir + "args_" + pid + ".txt", args);
+        double login = cfg.Length > 2 ? double.Parse(cfg[2]) : 4; bool logged = false;
+        string settings = dir + "saved\\Diablo II Resurrected\\Settings.json";
+        if (File.Exists(settings)) File.Copy(settings, dir + "settings_" + pid);
+        bool token = Array.IndexOf(args, "-uid") >= 0; string reg = "HKEY_CURRENT_USER\\" + File.ReadAllText(dir + "reg.txt").Trim();
+        if (token) {
+            byte[] entropy = { 0xc8, 0x76, 0xf4, 0xae, 0x4c, 0x95, 0x2e, 0xfe, 0xf2, 0xfa, 0x0f, 0x54, 0x19, 0xc0, 0x9c, 0x43 };
+            byte[] data = (byte[])Microsoft.Win32.Registry.GetValue(reg, "WEB_TOKEN", null);
+            File.WriteAllText(dir + "token_" + pid, System.Text.Encoding.UTF8.GetString(System.Security.Cryptography.ProtectedData.Unprotect(data, entropy, System.Security.Cryptography.DataProtectionScope.CurrentUser)) + "," + Microsoft.Win32.Registry.GetValue(reg, "REGION", ""));
+        }
         string name = "DiabloII Check For Other Instances " + pid, ready = dir + "ready_" + pid;
         IntPtr handle = IntPtr.Zero; bool made = false, gone = false; DateTime start = DateTime.Now;
         Form form = new Form { Text = "Diablo II: Resurrected", Width = 200, Height = 80, ShowInTaskbar = false, StartPosition = FormStartPosition.Manual, Left = 0, Top = 0 };
@@ -142,6 +188,7 @@ class FakeGame {
                 if (probe != IntPtr.Zero) CloseHandle(probe);
                 else { gone = true; File.Delete(ready); File.WriteAllText(dir + "closed_" + pid, "x"); }
             }
+            if (token && !logged && login >= 0 && age >= login) { logged = true; Microsoft.Win32.Registry.SetValue(reg, "WEB_TOKEN", Guid.NewGuid().ToByteArray(), Microsoft.Win32.RegistryValueKind.Binary); }
             if (age >= life) Application.Exit();
         };
         timer.Start(); Application.Run(form);
@@ -193,7 +240,42 @@ $Cases = @(
     @{ Name = "badconfig"; Keys = "G1"; Bad = $true }
     @{ Name = "mods";      Keys = "";   Mods = $true }
     @{ Name = "wrongname"; Keys = "" }
+    @{ Name = "token";     Keys = "G1"; Extra = "LoginMethod=Token"; Secrets = "token" }
+    @{ Name = "tokenwait"; Keys = "G1"; Extra = "LoginMethod=Token"; Secrets = "token"; Game = "0,60,-1" }
+    @{ Name = "notoken";   Keys = "1";  Extra = "LoginMethod=Token" }
+    @{ Name = "switch";    Keys = "L`r`n1"; Secrets = "token" }
+    @{ Name = "saved";     Keys = "G1"; Secrets = "password"; Blank = $true }
+    @{ Name = "foreign";   Keys = "1";  Secrets = "foreign"; Blank = $true }
+    @{ Name = "delete";    Keys = "K`r`nALL"; Secrets = "token" }
+    @{ Name = "gettoken";  Keys = "T`r`n1`r`n`r`nY" }
+    @{ Name = "newpass";   Keys = "N`r`nF2@test.invalid`r`nnew pass 2" }
+    @{ Name = "wizard";    Raw = "{DIR}\g\D2R.exe`r`nw1@test.invalid`r`nwiz pw`r`nWizName`r`nus`r`n`r`nQ`r`n" }
+    @{ Name = "profile";   Keys = "G1"; Profile = $true }
+    @{ Name = "saveprof";  Keys = "S`r`n2`r`nAlt" }
+    @{ Name = "report";    Keys = "1`r`n`r`nD" }
 )
+# 模組中需要替換的部分：避免碰到真的登錄檔、剪貼簿、瀏覽器與存檔
+$ModuleSwaps = @(
+    , @("Token", '"HKCU:\SOFTWARE\Blizzard Entertainment\Battle.net\Launch Options\OSI"', '"HKCU:\{REG}"')
+    , @("Token", '$script:TokenWaitSeconds = 180', '$script:TokenWaitSeconds = 8')
+    , @("Token", 'Start-Process "msedge.exe" -ArgumentList "-inprivate", "`"$script:TokenLoginUrl`"" -ErrorAction Stop', '$null = 0')
+    , @("Token", 'Get-Clipboard -Raw', '"http://localhost:0/?ST={TOKEN}&x=1"')
+    , @("Token", 'Set-Clipboard -Value " "', '$null = 0')
+    , @("Setup", 'Read-Host $Prompt -AsSecureString', 'ConvertTo-SecureString (Read-Host $Prompt) -AsPlainText -Force')
+    , @("Setup", '$Game = Find-D2RGame', '$Game = ""')
+    , @("Settings", 'if (-not $script:SavedGamesDir)', '$script:SavedGamesDir = "{DIR}\saved"; if ($false)')
+    , @("Settings", 'Split-Path -Parent $env:USERPROFILE', '"{DIR}\users"')
+)
+if ($ModuleSwaps.Count -ne 9 -or @($ModuleSwaps | Where-Object { $_.Count -ne 3 }).Count -gt 0) { throw "測試的替換清單格式錯誤，已停止" }
+$RegBase = "Software\D2R-Tests-$PID"
+function New-SecretJson {
+    param([hashtable]$Items)
+    $Data = [ordered]@{}
+    foreach ($Name in $Items.Keys) { $Data[$Name] = @{ Saved = (Get-Date).ToString("yyyy-MM-dd"); Data = $(if ($Items[$Name]) { ConvertTo-SecureString $Items[$Name] -AsPlainText -Force | ConvertFrom-SecureString } else { "0100abcd" }) } }
+    return ($Data | ConvertTo-Json)
+}
+$Token1 = "KR-11111111111111111111111111111111-1"; $Token2 = "KR-22222222222222222222222222222222-2"
+$SavedPassword = 'x y"z\' 
 $ModArgs = @('-mod Good -txt', '-mod "My Cool Mod"', '-w -mod FileMod', '-modx Foo', '-mod My Cool Mod -txt', '-mod Typo', '-mod -txt', '-w -mod', '-mod D:\x\mods\Good', '-mod Nested', '-mod Renamed')
 # 測試引號處理：空格、引號、結尾反斜線、#
 $Password1 = 'a b"c #1\'
@@ -211,7 +293,30 @@ foreach ($Case in $Cases) {
         if ($Shortened -eq $Replaced) { throw "主程式中找不到 NewGameSeconds 設定，請更新測試" }
         $Replaced = $Shortened
     }
-    [IO.File]::WriteAllText("$Dir\L.ps1", $Replaced, $Utf8Bom)
+    [IO.File]::WriteAllText("$Dir\L.ps1", $Replaced.Replace('& (Get-Process -Id $PID).Path $ReloadArgs', '$null = 0'), $Utf8Bom)
+    New-Item -ItemType Directory "$Dir\lib", "$Dir\saved\Diablo II Resurrected", "$Dir\users\Other\Saved Games\Diablo II Resurrected", "$Dir\profiles", "$Dir\Handle", "$Dir\g" | Out-Null
+    foreach ($Module in Get-ChildItem (Join-Path $Root "lib") -Filter *.ps1) {
+        $Text = [IO.File]::ReadAllText($Module.FullName).Replace('-Name "D2R"', "-Name `"$($Case.Process)`"")
+        foreach ($Swap in $ModuleSwaps | Where-Object { $_[0] -eq $Module.BaseName }) {
+            if (-not $Text.Contains($Swap[1])) { throw "lib\$($Module.Name) 中找不到要替換的內容，請更新測試: $($Swap[1])" }
+            $Text = $Text.Replace($Swap[1], $Swap[2].Replace('{DIR}', $Dir).Replace('{REG}', "$RegBase\$($Case.Name)").Replace('{TOKEN}', $Token1))
+        }
+        # 沒有完全隔離就停止，絕對不能碰到使用者真的資料
+        $Danger = [regex]::Match($Text, 'Blizzard Entertainment\\Battle\.net|Start-Process "msedge|= [^\r\n]*Get-Clipboard|Set-Clipboard|\$Game = Find-D2RGame|-AsSecureString')
+        if ($Danger.Success) { throw "測試沒有隔離 $($Module.Name)，已停止: $($Danger.Value)" }
+        if ($Module.BaseName -eq "Settings" -and -not $Text.Contains("`"$Dir\saved`"")) { throw "測試沒有隔離遊戲存檔位置，已停止" }
+        [IO.File]::WriteAllText("$Dir\lib\$($Module.Name)", $Text, $Utf8Bom)
+    }
+    [IO.File]::WriteAllText("$Dir\reg.txt", "$RegBase\$($Case.Name)")
+    [IO.File]::WriteAllText("$Dir\saved\Diablo II Resurrected\Settings.json", '{"q":"MAIN"}')
+    [IO.File]::WriteAllText("$Dir\users\Other\Saved Games\Diablo II Resurrected\Settings.json", '{"q":"OTHER"}')
+    if ($Case.Profile) { [IO.File]::WriteAllText("$Dir\profiles\低.json", '{"q":"LOW"}') }
+    $Secrets = switch ($Case.Secrets) {
+        "token"    { @{ "token/f1@test.invalid" = $Token1; "token/f2@test.invalid" = $Token2 } }
+        "password" { @{ "password/f1@test.invalid" = $SavedPassword; "password/f2@test.invalid" = "second" } }
+        "foreign"  { @{ "password/f1@test.invalid" = ""; "password/f2@test.invalid" = "" } }
+    }
+    if ($Secrets) { [IO.File]::WriteAllText("$Dir\secrets.json", (New-SecretJson $Secrets), $Utf8) }
     Copy-Item $FakeGame "$Dir\$($Case.Process).exe"
     [IO.File]::WriteAllText("$Dir\game.txt", $(if ($Case.Game) { $Case.Game } else { "0,60" }))
     [IO.File]::WriteAllText("$Dir\close.txt", $(if ($Case.Close) { $Case.Close } else { "ok" }) + "`r`n")
@@ -230,12 +335,18 @@ foreach ($Case in $Cases) {
         $Config = $Config.Replace($Game, "$Dir\g\D2R.exe")
         for ($i = 0; $i -lt $ModArgs.Count; $i++) { $Config += "[Account$($i + 1)]`r`nUsername=f$i@test.invalid`r`nPassword=x`r`nLaunchArgs=$($ModArgs[$i])`r`n" }
     } else {
-        $Config += "[Account1]`r`nUsername=f1@test.invalid`r`nPassword=$Password1`r`n[Account2]`r`nUsername=f2@test.invalid`r`nPassword=$Password2`r`n[Group1]`r`nDisplayName=G`r`nAccounts=1,2`r`n"
+        $P1, $P2 = if ($Case.Blank) { "", "" } else { $Password1, $Password2 }
+        $Config += "[Account1]`r`nUsername=f1@test.invalid`r`nPassword=$P1`r`nDisplayName=甲號`r`n$($Case.Extra)`r`n[Account2]`r`nUsername=f2@test.invalid`r`n# 保留的註解`r`nPassword=$P2`r`n$($Case.Extra)`r`n$(if ($Case.Profile) { 'SettingsProfile=低' })`r`n[Group1]`r`nDisplayName=G`r`nAccounts=1,2`r`n"
     }
     if ($Case.Name -eq "wrongname") { $ConfigName = "config.ini.txt" }
-    [IO.File]::WriteAllText("$Dir\$ConfigName", $Config, $Utf8)
+    if ($Case.Raw) {
+        [IO.File]::WriteAllText("$Dir\g\D2R.exe", "x"); Copy-Item "$env:WINDIR\System32\whoami.exe" "$Dir\Handle\handle64.exe"
+    } else {
+        [IO.File]::WriteAllText("$Dir\$ConfigName", $Config, $Utf8)
+    }
     # 開頭的 Enter 用來通過設定警告（假遊戲不叫 D2R.exe，一定會有警告）
     $Keys = $Pause + $(if ($Case.Keys) { $Case.Keys + $Pause + $Pause }) + "Q" + $Pause + $Pause
+    if ($Case.Raw) { $Keys = $Case.Raw.Replace('{DIR}', $Dir) + $Pause + "Q" + $Pause }
     [IO.File]::WriteAllText("$Dir\in.txt", $Keys, $Utf8)
 }
 
@@ -252,7 +363,7 @@ try {
 
     # 分批同時執行，避免電腦過載；需要最久的先開始
     $Limit = [Math]::Max(2, [Math]::Min(6, [Environment]::ProcessorCount))
-    $Queue = [Collections.Queue]::new(@(@($Cases | Where-Object { $_.Name -in "never", "slow" }) + @($Cases | Where-Object { $_.Name -notin "never", "slow", "old" }) + @($Cases | Where-Object { $_.Name -eq "old" })))
+    $Queue = [Collections.Queue]::new(@(@($Cases | Where-Object { $_.Name -in "never", "slow", "tokenwait", "token" }) + @($Cases | Where-Object { $_.Name -notin "never", "slow", "tokenwait", "token", "old" }) + @($Cases | Where-Object { $_.Name -eq "old" })))
     $Running = @()
     while ($Queue.Count -gt 0 -or $Running.Count -gt 0) {
         $Running = @($Running | Where-Object {
@@ -264,6 +375,7 @@ try {
     }
 } finally {
     Get-Process -Name "D2RT${PID}_*" -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+    Remove-Item "HKCU:\$RegBase" -Recurse -Force -ErrorAction SilentlyContinue
 }
 
 $R = @{}
@@ -304,7 +416,49 @@ $Passwords = @($Args1 | ForEach-Object { $_[[Array]::IndexOf($_, "-password") + 
 Assert "B09 密碼含空格、引號、反斜線時完整傳給遊戲 (#6)" ($Passwords -ccontains $Password1 -and $Passwords -ccontains $Password2) "$($Passwords -join ' | ')"
 Assert "B07 行尾註解不影響伺服器設定 (#6)" (@($Args1 | Where-Object { $_ -ccontains "kr.actual.battle.net" }).Count -eq 2)
 Assert "B10 視窗標題設定成功" ($R.group.Log.Contains("D2R: 1 - ") -and $R.group.Log.Contains("D2R: 2 - "))
-Assert "B06 日誌沒有出現完整 email 或密碼" (-not $R.group.Log.Contains("f1@test") -and $R.group.Log.Contains("f***@test.invalid") -and -not $R.group.Log.Contains($Password2))
+Assert "B06 日誌沒有出現完整 email 或密碼" (-not $R.group.Log.Contains("f2@test") -and $R.group.Log.Contains("f***@test.invalid") -and -not $R.group.Log.Contains($Password2))
+
+function Get-Launched { param([string]$Name, [string]$Pattern) , @(Get-ChildItem "$Work\$Name\$Pattern" -ErrorAction SilentlyContinue | Sort-Object CreationTimeUtc, Name | ForEach-Object { [IO.File]::ReadAllText($_.FullName) }) }
+function Read-Case { param([string]$Path) if (Test-Path "$Work\$Path") { [IO.File]::ReadAllText("$Work\$Path") } else { "" } }
+
+$Tokens = Get-Launched "token" "token_*"
+Assert "F10 兩個 Token 依序交給正確的遊戲" (($Tokens -join "|") -ceq "$Token1,KR|$Token2,KR") "$($Tokens -join '|')"
+Assert "F10 等第一個遊戲登入後才開第二個" ($R.token.Started -eq 2 -and $R.token.Screen.Contains("已登入"))
+$TokenArgs = (Get-Launched "token" "args_*") -join "`n"
+Assert "F10 Token 登入時，啟動參數沒有帳號密碼" ($TokenArgs.Contains("-uid") -and $TokenArgs -notmatch '-username|-password|@test')
+Assert "F10 第一個遊戲沒登入時，不啟動第二個" ($R.tokenwait.Started -eq 1 -and $R.tokenwait.Screen.Contains("為避免登入錯帳號"))
+Assert "F10 沒有 Token 時提示怎麼取得" ($R.notoken.Started -eq 0 -and $R.notoken.Screen.Contains("請在選單按 [T] 取得"))
+Assert "F14 一鍵切換後改用 Token 登入" (((Get-Launched "switch" "token_*") -join "") -ceq "$Token1,KR")
+Assert "F10 取得 Token 後加密保存，並改設定檔" ((Read-Case "gettoken\secrets.json").Contains("token/f1@test.invalid") -and (Read-Case "gettoken\config.ini") -match '(?s)\[Account1\][^\[]*LoginMethod=Token.*\[Account2\]' -and (Read-Case "gettoken\config.ini") -notmatch '(?s)\[Account2\].*LoginMethod=Token')
+$Leaks = @($Cases | Where-Object { $R[$_.Name].Log -match '1{32}|2{32}' -or $R[$_.Name].Screen -match '1{32}|2{32}' })
+Assert "F10 Token 不會出現在畫面或日誌" ($Leaks.Count -eq 0) "$($Leaks.Name)"
+
+$Migrated = Read-Case "group\config.ini"
+Assert "F12 明文密碼加密後從設定檔移除，註解保留" (-not $Migrated.Contains($Password2) -and $Migrated.Contains("# 保留的註解") -and (Read-Case "group\secrets.json").Contains("password/f2@test.invalid") -and -not (Read-Case "group\secrets.json").Contains($Password2))
+Assert "F12 可能含有註解的密碼不自動移走" ($Migrated.Contains("Password=$Password1"))
+$SavedArgs = Get-Launched "saved" "args_*"
+Assert "F12 使用加密保存的密碼登入" ($SavedArgs.Count -eq 2 -and $SavedArgs[0].Contains($SavedPassword) -and $SavedArgs[1].Contains("second"))
+Assert "F12 換電腦後無法解密時，仍可進選單並提示重新輸入" ($R.foreign.Started -eq 0 -and $R.foreign.Screen.Contains("無法解密") -and $R.foreign.Screen.Contains("請在選單按 [N] 輸入"))
+Assert "F12 可刪除全部保存的資料" ($R.delete.Screen.Contains("✓ 已刪除 3 筆") -and (Read-Case "delete\secrets.json") -notmatch 'token/|password/')
+$SecretFileBackup = $script:SecretFile; $script:SecretFile = "$Work\newpass\secrets.json"
+Assert "F11 在選單修改既有帳號的密碼" ((Get-Secret "password" "f2@test.invalid") -ceq "new pass 2" -and [regex]::Matches((Read-Case "newpass\config.ini"), '\[Account\d+\]').Count -eq 2)
+$script:SecretFile = "$Work\wizard\secrets.json"
+$Wizard = Read-Case "wizard\config.ini"
+Assert "F11 設定精靈建立設定檔，密碼不以明文寫入" ($Wizard -match '(?s)\[Account1\]\s+Username=w1@test\.invalid\s+Password=\s+DisplayName=WizName\s+Server=us\s+LoginMethod=Password' -and -not $Wizard.Contains("wiz pw") -and (Get-Secret "password" "w1@test.invalid") -ceq "wiz pw")
+Assert "F11 精靈完成後直接進入選單" ($R.wizard.Screen.Contains("[1] US - WizName"))
+$script:SecretFile = $SecretFileBackup
+
+$Seen = Get-Launched "profile" "settings_*"
+Assert "F13 各帳號使用自己的畫質" (($Seen -join "|") -ceq '{"q":"MAIN"}|{"q":"LOW"}') "$($Seen -join '|')"
+Assert "F13 啟動完成後還原主設定，並保留備份" ((Read-Case "profile\saved\Diablo II Resurrected\Settings.json").Contains("MAIN") -and (Read-Case "profile\profiles\_default.json").Contains("MAIN"))
+Assert "F13 沒有使用畫質檔時不碰遊戲設定" (-not (Test-Path "$Work\group\profiles\_default.json"))
+Assert "F13 可匯入其他 Windows 用戶的畫質" ((Read-Case "saveprof\profiles\Alt.json").Contains("OTHER"))
+
+$Report = @(Get-ChildItem "$Work\report\logs\D2R_Report_*.txt" -ErrorAction SilentlyContinue | ForEach-Object { [IO.File]::ReadAllText($_.FullName) }) -join ""
+$Personal = @("f1@", "f2@", "test.invalid", "甲號", $Password2, $env:COMPUTERNAME) + @($env:USERNAME | Where-Object { $_.Length -gt 3 })
+$Found = @($Personal | Where-Object { $Report.IndexOf($_, [StringComparison]::OrdinalIgnoreCase) -ge 0 })
+Assert "F15 診斷報告包含版本、設定檢查與日誌" ($Report.Contains($Version) -and $Report.Contains("設定檢查") -and $Report.Contains("D2R 進程已啟動"))
+Assert "F15 診斷報告沒有個人資料" ($Report -and $Found.Count -eq 0) "出現: $($Found -join ', ')"
 
 $Bad = $R.badconfig.Log
 Assert "B11 指出範例帳號、無效伺服器與密碼註解 (#6)" ($Bad.Contains("仍是範例帳號") -and $Bad.Contains("「jp」無效") -and $Bad.Contains("空白 + #"))
