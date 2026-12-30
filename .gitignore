@@ -27,3 +27,10 @@ $RECYCLE.BIN/
 # Temporary files
 *.tmp
 *.temp
+
+# Encrypted passwords/tokens and per-account graphics profiles
+secrets.json
+secrets.json.new
+config.ini.*
+!config.ini.sample
+profiles/

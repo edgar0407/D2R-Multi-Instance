@@ -1,0 +1,41 @@
+name: Release package
+
+on:
+  push:
+    tags: ['v*', 'b*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Run tests
+        shell: powershell
+        run: powershell.exe -NoProfile -ExecutionPolicy Bypass -File tests\Run-Tests.ps1
+      - name: Build package and create a draft release
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $Code = [IO.File]::ReadAllText("$PWD\D2R_Launcher.ps1")
+          if (-not $Code.Contains("`$script:Version = `"$env:TAG`"")) { throw "Tag $env:TAG does not match the launcher version" }
+          $Name = "D2R-Multi-Instance-$env:TAG"
+          New-Item -ItemType Directory "out\$Name" | Out-Null
+          Copy-Item D2R_Launcher.ps1, D2R_Launcher.bat, D2R_Launcher_Debug.bat, config.ini.sample, README.md, SECURITY.md, CHANGELOG.md, lib, images "out\$Name" -Recurse
+          Compress-Archive "out\$Name" "out\$Name.zip"
+          $Hash = (Get-FileHash "out\$Name.zip" -Algorithm SHA256).Hash
+          "$Hash  $Name.zip" | Set-Content "out\$Name.zip.sha256" -Encoding ascii
+          $Log = [IO.File]::ReadAllText("$PWD\CHANGELOG.md")
+          $Notes = [regex]::Match($Log, "(?ms)^## \[$([regex]::Escape($env:TAG))\][^\n]*\n(.*?)(?=^## \[|\z)").Groups[1].Value.Trim()
+          [IO.File]::WriteAllText("$PWD\out\notes.md", "$Notes`n`nSHA-256: ``$Hash``", (New-Object Text.UTF8Encoding $false))
+          $Extra = @(if ($env:TAG.StartsWith("b")) { "--prerelease" })
+          gh release create $env:TAG "out\$Name.zip" "out\$Name.zip.sha256" --draft --title $env:TAG --notes-file out\notes.md @Extra
+          if ($LASTEXITCODE -ne 0) { throw "gh release create failed" }

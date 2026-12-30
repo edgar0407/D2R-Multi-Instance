@@ -79,6 +79,17 @@ CloseHandleAfterLaunch=true
 # 日誌檔案保留天數 (超過此天數的日誌會自動刪除，設為 0 則不刪除)
 LogRetentionDays=30
 
+# 啟動時自動將密碼加密，並清掉這個檔案裡的明文 (true/false，預設 true)
+ProtectPasswords=true
+
+# 預設登入方式 (Password/Token) - 當帳號未指定時使用
+DefaultLoginMethod=Password
+
+# 視窗大小：會玩的帳號用大視窗，其他帳號用小視窗（建議在選單按 [S] 設定，留空 = 不調整）
+MainAccounts=
+MainWindowSize=
+OtherWindowSize=
+
 # ==========================================
 # 第三區：帳號設定
 # ==========================================
@@ -90,6 +101,7 @@ LogRetentionDays=30
 #   * Server（伺服器，留空則使用 DefaultServer）
 #   * DisplayName（顯示名稱，留空則使用帳號）
 #   * LaunchArgs（啟動參數，留空則使用 DefaultLaunchArgs）
+#   * LoginMethod（登入方式 Password 或 Token，留空則使用 DefaultLoginMethod）
 #   * WindowsUser（Windows 本機用戶名，用於獨立遊戲設置）
 #   * WindowsPassword（Windows 本機用戶密碼）
 # - 資料不完整的帳號會被跳過，並在啟動時顯示警告
