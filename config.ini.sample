@@ -85,6 +85,11 @@ ProtectPasswords=true
 # 預設登入方式 (Password/Token) - 當帳號未指定時使用
 DefaultLoginMethod=Password
 
+# 視窗大小：主帳號用大視窗，其他帳號用小視窗（建議在選單按 [S] 設定，留空 = 不調整）
+MainAccounts=
+MainWindowSize=
+OtherWindowSize=
+
 # ==========================================
 # 第三區：帳號設定
 # ==========================================
@@ -97,7 +102,6 @@ DefaultLoginMethod=Password
 #   * DisplayName（顯示名稱，留空則使用帳號）
 #   * LaunchArgs（啟動參數，留空則使用 DefaultLaunchArgs）
 #   * LoginMethod（登入方式 Password 或 Token，留空則使用 DefaultLoginMethod）
-#   * SettingsProfile（畫質檔名稱，在選單按 [S] 儲存；建議用這個取代 WindowsUser）
 #   * WindowsUser（Windows 本機用戶名，用於獨立遊戲設置）
 #   * WindowsPassword（Windows 本機用戶密碼）
 # - 資料不完整的帳號會被跳過，並在啟動時顯示警告

@@ -9,7 +9,6 @@ function Hide-PersonalText {
         $Names += @{ Text = $Accounts[$i].Username; New = "<帳號$($i + 1)>" }
         $Names += @{ Text = $Accounts[$i].DisplayName; New = "<帳號$($i + 1)>" }
         $Names += @{ Text = $Accounts[$i].WindowsUser; New = "<Windows用戶>" }
-        $Names += @{ Text = $Accounts[$i].SettingsProfile; New = "<畫質檔>" }
     }
     foreach ($Group in $Groups) { $Names += @{ Text = $Group.DisplayName; New = "<群組>" } }
     $Names += @{ Text = $env:USERNAME; New = "<Windows用戶>" }
@@ -40,9 +39,10 @@ function New-DiagnosticReport {
         $A = $Accounts[$i]
         $GameState = if (Test-Path -LiteralPath $A.D2RGamePath -PathType Leaf) { "存在，$((Get-Item -LiteralPath $A.D2RGamePath).VersionInfo.FileVersion)" } else { "找不到" }
         $TokenAge = Get-SecretAge "token" $A.Username
-        $Lines += "帳號$($i + 1): 伺服器=$($A.Server) 登入=$(Get-LoginMethod $A) 有密碼=$([bool]$A.Password) Token=$(if ($null -ne $TokenAge) { "$TokenAge 天前" } else { '無' }) 其他Windows用戶=$([bool]$A.WindowsUser) 畫質檔=$([bool]$A.SettingsProfile) 遊戲=$GameState"
+        $Lines += "帳號$($i + 1): 伺服器=$($A.Server) 登入=$(Get-LoginMethod $A) 有密碼=$([bool]$A.Password) Token=$(if ($null -ne $TokenAge) { "$TokenAge 天前" } else { '無' }) 其他Windows用戶=$([bool]$A.WindowsUser) 遊戲=$GameState"
         $Lines += "       參數: $($A.LaunchArgs)"
     }
+    $Lines += "視窗大小: $(if ($script:WindowRule) { "主帳號 $($script:WindowRule.Main -join ',') = $($script:WindowRule.MainSize)，其他 = $($script:WindowRule.OtherSize)" } else { '沒有設定' })"
     $Lines += "", "--- 設定檢查 ---"
     $Problems = @(Get-ConfigProblems)
     $Lines += $(if ($Problems) { $Problems } else { "沒有問題" })

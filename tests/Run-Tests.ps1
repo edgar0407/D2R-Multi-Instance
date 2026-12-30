@@ -167,7 +167,18 @@ if (Test-Path (Join-Path $Root ".git")) {
     foreach ($Name in "config.ini.bak", "config.ini.new", "secrets.json") { git -C $Root check-ignore -q $Name; Assert "B17 Git 會忽略 $Name" ($LASTEXITCODE -eq 0) }
     git -C $Root check-ignore -q --no-index config.ini.sample; Assert "B17 設定檔範本沒有被忽略" ($LASTEXITCODE -ne 0)
 }
-foreach ($Case in @(@("小號", $true), @("Low 1", $true), @("..\x", $false), @("_default", $false), @("a/b", $false), @("", $false))) { Assert "F13 畫質檔名稱「$($Case[0])」" ((Test-ProfileName $Case[0]) -eq $Case[1]) }
+foreach ($Case in @(@("1,3", "1 3"), @("2", "2"), @("1、2", "1 2"), @("0", ""), @("4", ""), @("a", ""), @("", ""))) { Assert-Equal "F13 帳號編號「$($Case[0])」" "$(ConvertTo-AccountNumbers $Case[0] 3)" $Case[1] }
+foreach ($Case in @(@("1280x720", $true), @("1280*720", $false), @("", $false))) { Assert "F13 視窗大小「$($Case[0])」" ((Test-WindowSize $Case[0]) -eq $Case[1]) }
+
+# 偵測不到登入時，按 Enter 可以繼續（取代按鍵與登錄檔讀取）
+& {
+    function Write-Log { }
+    function Get-GameTokenState { "same" }
+    function Test-EnterPressed { $script:EnterCalls++; return $script:EnterCalls -gt 1 }
+    $script:EnterCalls = 0
+    $script:PendingToken = @{ ProcessID = $PID; DisplayName = "x"; State = "same" }
+    Assert "B21 偵測不到登入時，按 Enter 可以繼續" ((Wait-PendingToken 6>$null) -and $null -eq $script:PendingToken -and $script:EnterCalls -eq 2)
+}
 
 # ==========================================
 Write-Host "`n三、執行主程式（假遊戲、假 handle64）"
@@ -285,7 +296,8 @@ $Cases = @(
     @{ Name = "newpass";   Keys = "N`r`nF2@test.invalid`r`nnew pass 2" }
     @{ Name = "wizard";    Raw = "{DIR}\g\D2R.exe`r`nw1@test.invalid`r`nwiz pw`r`nWizName`r`nus`r`n`r`nQ`r`n" }
     @{ Name = "profile";   Keys = "G1"; Profile = $true }
-    @{ Name = "saveprof";  Keys = "S`r`n2`r`nAlt`r`n2" }
+    @{ Name = "winset";    Keys = "S`r`n1`r`n`r`n`r`n`r`nG1" }
+    @{ Name = "winoff";    Keys = "S`r`n0"; Profile = $true }
     @{ Name = "report";    Keys = "1`r`n`r`nD" }
 )
 # 模組中需要替換的部分：避免碰到真的登錄檔、剪貼簿、瀏覽器與存檔
@@ -297,9 +309,10 @@ $ModuleSwaps = @(
     , @("Setup", 'Read-Host $Prompt -AsSecureString', '$($Typed = Read-Host $Prompt; if ($Typed) { ConvertTo-SecureString $Typed -AsPlainText -Force } else { New-Object Security.SecureString })')
     , @("Setup", '$Game = Find-D2RGame', '$Game = ""')
     , @("Settings", 'if (-not $script:SavedGamesDir)', '$script:SavedGamesDir = "{DIR}\saved"; if ($false)')
-    , @("Settings", 'Split-Path -Parent $env:USERPROFILE', '"{DIR}\users"')
 )
-if ($ModuleSwaps.Count -ne 8 -or @($ModuleSwaps | Where-Object { $_.Count -ne 3 }).Count -gt 0) { throw "測試的替換清單格式錯誤，已停止" }
+if ($ModuleSwaps.Count -ne 7 -or @($ModuleSwaps | Where-Object { $_.Count -ne 3 }).Count -gt 0) { throw "測試的替換清單格式錯誤，已停止" }
+$GameSettings = "{`r`n    `"Gamma`": 155,`r`n    `"Screen Resolution (Windowed)`": `"3000x1400`",`r`n    `"Master Volume`": 30`r`n}"
+$SmallSettings = $GameSettings.Replace("3000x1400", "1280x720")
 $RegBase = "Software\D2R-Tests-$PID"
 function New-SecretJson {
     param([hashtable]$Items)
@@ -327,7 +340,7 @@ foreach ($Case in $Cases) {
         $Replaced = $Shortened
     }
     [IO.File]::WriteAllText("$Dir\L.ps1", $Replaced.Replace('& (Get-Process -Id $PID).Path $ReloadArgs', '$null = 0'), $Utf8Bom)
-    New-Item -ItemType Directory "$Dir\lib", "$Dir\saved\Diablo II Resurrected", "$Dir\users\Other\Saved Games\Diablo II Resurrected", "$Dir\profiles", "$Dir\Handle", "$Dir\g" | Out-Null
+    New-Item -ItemType Directory "$Dir\lib", "$Dir\saved\Diablo II Resurrected", "$Dir\Handle", "$Dir\g" | Out-Null
     foreach ($Module in Get-ChildItem (Join-Path $Root "lib") -Filter *.ps1) {
         $Text = [IO.File]::ReadAllText($Module.FullName).Replace('-Name "D2R"', "-Name `"$($Case.Process)`"")
         foreach ($Swap in $ModuleSwaps | Where-Object { $_[0] -eq $Module.BaseName }) {
@@ -341,9 +354,7 @@ foreach ($Case in $Cases) {
         [IO.File]::WriteAllText("$Dir\lib\$($Module.Name)", $Text, $Utf8Bom)
     }
     [IO.File]::WriteAllText("$Dir\reg.txt", "$RegBase\$($Case.Name)")
-    [IO.File]::WriteAllText("$Dir\saved\Diablo II Resurrected\Settings.json", '{"q":"MAIN"}')
-    [IO.File]::WriteAllText("$Dir\users\Other\Saved Games\Diablo II Resurrected\Settings.json", '{"q":"OTHER"}')
-    if ($Case.Profile) { [IO.File]::WriteAllText("$Dir\profiles\低.json", '{"q":"LOW"}') }
+    [IO.File]::WriteAllText("$Dir\saved\Diablo II Resurrected\Settings.json", $GameSettings)
     $Secrets = switch ($Case.Secrets) {
         "token"    { @{ "token/f1@test.invalid" = $Token1; "token/f2@test.invalid" = $Token2 } }
         "password" { @{ "password/f1@test.invalid" = $SavedPassword; "password/f2@test.invalid" = "second" } }
@@ -357,7 +368,7 @@ foreach ($Case in $Cases) {
     if ($Case.System) { [IO.File]::WriteAllText("$Dir\system.txt", "x") }
 
     $Game = "$Dir\$($Case.Process).exe"
-    $Config = "[Paths]`r`nHandleExePath=h.cmd`r`n[General]`r`nDefaultD2RGamePath=$Game`r`nDefaultServer=kr  # 說明`r`nDefaultLaunchArgs=-w`r`nWindowInitDelay=0`r`nMenuReturnDelay=0`r`n$($Case.General)`r`n"
+    $Config = "[Paths]`r`nHandleExePath=h.cmd`r`n[General]`r`nDefaultD2RGamePath=$Game`r`nDefaultServer=kr  # 說明`r`nDefaultLaunchArgs=-w`r`nWindowInitDelay=0`r`nMenuReturnDelay=0`r`n$($Case.General)`r`n$(if ($Case.Profile) { "MainAccounts=1`r`nMainWindowSize=3000x1400`r`nOtherWindowSize=1280x720`r`n" })"
     $ConfigName = "config.ini"
     if ($Case.Bad) {
         $Config = $Config.Replace($Game, "$Dir\missing\D2R.exe")
@@ -369,7 +380,7 @@ foreach ($Case in $Cases) {
         for ($i = 0; $i -lt $ModArgs.Count; $i++) { $Config += "[Account$($i + 1)]`r`nUsername=f$i@test.invalid`r`nPassword=x`r`nLaunchArgs=$($ModArgs[$i])`r`n" }
     } else {
         $P1, $P2 = if ($Case.Blank) { "", "" } else { $Password1, $Password2 }
-        $Config += "[Account1]`r`nUsername=f1@test.invalid`r`nPassword=$P1`r`nDisplayName=甲號`r`n$($Case.Extra)`r`n[Account2]`r`nUsername=f2@test.invalid`r`n# 保留的註解`r`nPassword=$P2`r`n$($Case.Extra)`r`n$(if ($Case.Profile) { 'SettingsProfile=低' })`r`n[Group1]`r`nDisplayName=G`r`nAccounts=1,2`r`n"
+        $Config += "[Account1]`r`nUsername=f1@test.invalid`r`nPassword=$P1`r`nDisplayName=甲號`r`n$($Case.Extra)`r`n[Account2]`r`nUsername=f2@test.invalid`r`n# 保留的註解`r`nPassword=$P2`r`n$($Case.Extra)`r`n[Group1]`r`nDisplayName=G`r`nAccounts=1,2`r`n"
     }
     if ($Case.Name -eq "wrongname") { $ConfigName = "config.ini.txt" }
     if ($Case.Raw) {
@@ -489,12 +500,13 @@ Assert "F11 精靈完成後直接進入選單" ($R.wizard.Screen.Contains("[1] U
 $script:SecretFile = $SecretFileBackup
 
 $Seen = Get-Launched "profile" "settings_*"
-Assert "F13 各帳號使用自己的畫質" (($Seen -join "|") -ceq '{"q":"MAIN"}|{"q":"LOW"}') "$($Seen -join '|')"
-Assert "F13 啟動完成後還原主設定，並保留備份" ((Read-Case "profile\saved\Diablo II Resurrected\Settings.json").Contains("MAIN") -and (Read-Case "profile\profiles\_default.json").Contains("MAIN"))
-Assert "F13 沒有使用畫質檔時不碰遊戲設定" (-not (Test-Path "$Work\group\profiles\_default.json"))
-$SavedIni = Read-Case "saveprof\config.ini"
-Assert "F13 在選單直接指定帳號的畫質，不影響其他帳號" ($SavedIni -match '(?s)\[Account2\][^\[]*SettingsProfile=Alt' -and $SavedIni -notmatch '(?s)\[Account1\][^\[]*SettingsProfile=')
-Assert "F13 可匯入其他 Windows 用戶的畫質" ((Read-Case "saveprof\profiles\Alt.json").Contains("OTHER"))
+Assert "F13 主帳號用大視窗，其他用小視窗，其餘選項不變" ($Seen.Count -eq 2 -and $Seen[0] -ceq $GameSettings -and $Seen[1] -ceq $SmallSettings) "$($Seen -join '|')"
+Assert "F13 啟動完成後還原大視窗，並保留備份" ((Read-Case "profile\saved\Diablo II Resurrected\Settings.json") -ceq $GameSettings -and (Read-Case "profile\profiles\Settings_backup.json") -ceq $GameSettings)
+Assert "F13 沒有設定時不碰遊戲設定" (-not (Test-Path "$Work\group\profiles"))
+$Seen = Get-Launched "winset" "settings_*"
+Assert "F13 在選單設定後立即套用" ($Seen.Count -eq 2 -and $Seen[0] -ceq $GameSettings -and $Seen[1] -ceq $SmallSettings)
+Assert "F13 視窗設定寫入設定檔" ((Read-Case "winset\config.ini") -match '(?s)\[General\][^\[]*MainWindowSize=3000x1400\s+OtherWindowSize=1280x720\s+MainAccounts=1\s')
+Assert "F13 可停用視窗設定" ($R.winoff.Screen.Contains("✓ 已停用") -and (Read-Case "winoff\config.ini") -match 'MainAccounts=\r?\n')
 
 $Report = @(Get-ChildItem "$Work\report\logs\D2R_Report_*.txt" -ErrorAction SilentlyContinue | ForEach-Object { [IO.File]::ReadAllText($_.FullName) }) -join ""
 $Personal = @("f1@", "f2@", "test.invalid", "甲號", $Password2, $env:COMPUTERNAME) + @($env:USERNAME | Where-Object { $_.Length -gt 3 })

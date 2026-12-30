@@ -48,6 +48,14 @@ function Set-PendingToken {
     $script:PendingToken = @{ ProcessID = $ProcessID; DisplayName = $DisplayName; State = Get-GameTokenState }
 }
 
+# 是否按下 Enter；輸入被重新導向時無法偵測，視為沒有按
+function Test-EnterPressed {
+    try {
+        while ([Console]::KeyAvailable) { if ([Console]::ReadKey($true).Key -eq "Enter") { return $true } }
+    } catch { }
+    return $false
+}
+
 # 同時只能放一個 Token，要等上一個遊戲登入後才能啟動下一個；回傳是否可以繼續
 function Wait-PendingToken {
     if (-not $script:PendingToken) { return $true }
@@ -65,9 +73,14 @@ function Wait-PendingToken {
             break
         }
         if (-not $Shown) {
-            Write-Host "  [等待] 請切換到「$($Pending.DisplayName)」的遊戲視窗，按任意鍵直到出現角色畫面" -ForegroundColor Yellow
-            Write-Host "         Token 一次只能給一個遊戲使用，登入後會自動繼續（最多等 $script:TokenWaitSeconds 秒）" -ForegroundColor Yellow
+            Write-Host "  [等待] 「$($Pending.DisplayName)」還沒登入，請到它的遊戲視窗按任意鍵，進到角色畫面" -ForegroundColor Yellow
+            Write-Host "         登入後會自動繼續。如果已經看到角色畫面卻沒有繼續，請回到這裡按 Enter" -ForegroundColor Yellow
+            Write-Host "         （太早按 Enter，兩個遊戲可能會登入同一個帳號）" -ForegroundColor Gray
+            Test-EnterPressed | Out-Null   # 清掉之前多按的鍵
             $Shown = $true
+        } elseif (Test-EnterPressed) {
+            Write-Log "使用者按 Enter 繼續，等了 $([int]$Timer.Elapsed.TotalSeconds) 秒 - $($Pending.DisplayName)" "INFO"
+            break
         }
         if ($Timer.Elapsed.TotalSeconds -ge $script:TokenWaitSeconds) {
             Write-Host "  [停止] 等不到 $($Pending.DisplayName) 登入，為避免登入錯帳號，不啟動其他遊戲" -ForegroundColor Red

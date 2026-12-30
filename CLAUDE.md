@@ -274,7 +274,7 @@ function Mask-Email {
 | `Setup.ps1` | 改寫 `config.ini`、設定精靈、安裝 handle64 |
 | `Secrets.ps1` | 用 `ConvertFrom-SecureString` 加密保存密碼與 Token |
 | `Token.ps1` | Token 登入與排隊，做法參考 Diablo2RLoader（MIT） |
-| `Settings.ps1` | 替換遊戲 `Settings.json` |
+| `Settings.ps1` | 修改遊戲 `Settings.json` 的視窗大小 |
 | `Report.ps1` | 診斷報告與遮蔽個資 |
 
 - 不要使用 Windows 憑證管理員 API：2026-12-29 實測檔案一建立就被移除，疑似防毒誤判

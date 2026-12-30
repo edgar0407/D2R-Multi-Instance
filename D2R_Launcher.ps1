@@ -316,7 +316,6 @@ foreach ($Section in $AccountSections) {
     $D2RGamePath = $Config[$Section]["D2RGamePath"]
     $WindowsUser = $Config[$Section]["WindowsUser"]
     $WindowsPassword = $Config[$Section]["WindowsPassword"]
-    $SettingsProfile = "$($Config[$Section]["SettingsProfile"])".Trim()
     $LoginMethod = "$($Config[$Section]["LoginMethod"])".Trim()
     if (-not $LoginMethod) { $LoginMethod = "$($Config["General"]["DefaultLoginMethod"])".Trim() }
     $LoginMethod = if ($LoginMethod -eq "Token") { "Token" } else { "Password" }   # 填錯時由設定檢查提醒
@@ -377,14 +376,13 @@ foreach ($Section in $AccountSections) {
         WindowsUser = if ($WindowsUser) { $WindowsUser.Trim() } else { "" }
         WindowsPassword = if ($WindowsPassword) { $WindowsPassword.Trim() } else { "" }
         LoginMethod = $LoginMethod
-        SettingsProfile = $SettingsProfile
         IsValid = $true
     }
     $Accounts += $Account
 }
 
-# 有任何帳號指定畫質檔時，才會替換遊戲設定
-$script:UseProfiles = @($Accounts | Where-Object { $_.SettingsProfile }).Count -gt 0
+# 主帳號用大視窗，其他帳號用小視窗（選單 [S]）
+$script:WindowRule = Get-WindowRule $Config["General"] $Accounts.Count
 
 # 將無效帳號資訊存為全域變數供選單使用
 $script:InvalidAccounts = $InvalidAccounts
@@ -529,6 +527,10 @@ function Get-ModProblem {
 function Get-ConfigProblems {
     $Problems = @()
 
+    if ($Config["General"]["MainAccounts"] -and -not $script:WindowRule) {
+        $Problems += "[General] 的 MainAccounts、MainWindowSize 或 OtherWindowSize 不正確，請在選單按 [S] 重新設定"
+    }
+
     foreach ($Account in $Accounts) {
         $Section = $Account.Section
 
@@ -571,10 +573,6 @@ function Get-ConfigProblems {
         }
         if ($Account.LoginMethod -ne "Token" -and -not $Account.Password) {
             $Problems += "[$Section] 沒有密碼，請在選單按 [N] 輸入，或改用 Token 登入"
-        }
-        if ($Account.SettingsProfile -and -not (Test-ProfileName $Account.SettingsProfile)) {
-            $Where = & $FindLine @("$Section|SettingsProfile")
-            $Problems += "${Where}: 畫質檔名稱不能包含 \ / : * ? `" < > | [ ]，也不能以 _ 或 . 開頭"
         }
         if ($Account.WindowsUser -and -not $Account.WindowsPassword) {
             $Where = & $FindLine @("$Section|WindowsUser")
@@ -1329,8 +1327,7 @@ function Start-D2R {
         [string]$WindowsUser = "",
         [string]$WindowsPassword = "",
         [int]$AccountNumber = 0,
-        [string]$LoginMethod = "Password",
-        [string]$SettingsProfile = ""
+        [string]$LoginMethod = "Password"
     )
 
     # Token 存放在目前的 Windows 用戶，因此不能用其他用戶啟動
@@ -1376,7 +1373,7 @@ function Start-D2R {
         return "Failed"
     }
     if ($UserIgnored) {
-        Write-Host "  [提示] 用 Token 登入時不會切換 Windows 用戶；要使用不同畫質，請在選單按 [S]" -ForegroundColor Yellow
+        Write-Host "  [提示] 用 Token 登入時不會切換 Windows 用戶；視窗大小可在選單按 [S] 設定" -ForegroundColor Yellow
     }
 
     try {
@@ -1396,8 +1393,12 @@ function Start-D2R {
         Write-Host "  [偵測] 啟動前已有 $($WindowsBeforeLaunch.Count) 個 D2R 視窗" -ForegroundColor Gray
 
         # 其他 Windows 用戶有自己的遊戲設定，不需要替換
-        if ($script:UseProfiles -and -not ($WindowsUser -and $WindowsPassword)) {
-            if (-not (Use-SettingsProfile -Name $SettingsProfile -LaunchArgs $LaunchArgs -D2RGamePath $D2RGamePath)) { return "Failed" }
+        if ($script:WindowRule -and -not ($WindowsUser -and $WindowsPassword)) {
+            $IsMain = $script:WindowRule.Main -contains $AccountNumber
+            $Size = if ($IsMain) { $script:WindowRule.MainSize } else { $script:WindowRule.OtherSize }
+            Write-Host "  [視窗] $Size" -ForegroundColor White
+            Set-GameWindowSize -Size $Size -LaunchArgs $LaunchArgs -D2RGamePath $D2RGamePath
+            if (-not $IsMain) { $script:SmallWindowUsed = $true }
         }
 
         # 構建遊戲啟動參數列表
@@ -1525,7 +1526,7 @@ function Start-D2RAccounts {
     $HandleStatus = ""
     foreach ($AccNum in $AccountNumbers) {
         $Account = $Accounts[$AccNum - 1]
-        $Result = Start-D2R -Username $Account.Username -Password $Account.Password -DisplayName $Account.DisplayName -Server $Account.Server -LaunchArgs $Account.LaunchArgs -D2RGamePath $Account.D2RGamePath -WindowsUser $Account.WindowsUser -WindowsPassword $Account.WindowsPassword -AccountNumber $AccNum -LoginMethod (Get-LoginMethod $Account) -SettingsProfile $Account.SettingsProfile
+        $Result = Start-D2R -Username $Account.Username -Password $Account.Password -DisplayName $Account.DisplayName -Server $Account.Server -LaunchArgs $Account.LaunchArgs -D2RGamePath $Account.D2RGamePath -WindowsUser $Account.WindowsUser -WindowsPassword $Account.WindowsPassword -AccountNumber $AccNum -LoginMethod (Get-LoginMethod $Account)
         if ($Result -eq "Started") {
             $StartedCount++
         } elseif ($Result -eq "HandleFailed") {
@@ -1550,9 +1551,10 @@ function Start-D2RAccounts {
         }
     }
 
-    # 還原主設定，之後從 Battle.net 開遊戲才不會用到小號的畫質
-    if ($script:ActiveProfile -and $script:ActiveProfile -ne $script:DefaultProfile) {
-        Use-SettingsProfile -Name "" -LaunchArgs $Account.LaunchArgs -D2RGamePath $Account.D2RGamePath | Out-Null
+    # 還原成主帳號的大小，之後從 Battle.net 開遊戲才不會變成小視窗
+    if ($script:SmallWindowUsed) {
+        Set-GameWindowSize -Size $script:WindowRule.MainSize -LaunchArgs $Account.LaunchArgs -D2RGamePath $Account.D2RGamePath
+        $script:SmallWindowUsed = $false
     }
 
     if ($script:PendingToken) {
@@ -1656,7 +1658,7 @@ function Show-Menu {
     Write-Host "  [T] 取得或更新 Token" -ForegroundColor White
     Write-Host "  [N] 新增帳號或修改密碼" -ForegroundColor White
     Write-Host "  [K] 查看或刪除已保存的密碼與 Token" -ForegroundColor White
-    Write-Host "  [S] 讓帳號使用不同畫質" -ForegroundColor White
+    Write-Host "  [S] 設定視窗大小（主帳號大、其他小）" -ForegroundColor White
     Write-Host "  [D] 產生診斷報告" -ForegroundColor White
     Write-Host "  [Q] 退出" -ForegroundColor Red
     Write-Host ""
@@ -1716,7 +1718,7 @@ do {
             }
         }
         "K" { Show-SecretMenu; Wait-AndReturn -Seconds 0 }
-        "S" { Save-SettingsProfile; Wait-AndReturn -Seconds 0 }
+        "S" { Set-WindowRule; Wait-AndReturn -Seconds 0 }
         "D" { New-DiagnosticReport; Wait-AndReturn -Seconds 0 }
         "Q" {
             Write-Log "使用者正常結束程式" "INFO"
