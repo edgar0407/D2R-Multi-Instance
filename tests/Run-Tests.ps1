@@ -226,6 +226,7 @@ class FakeGame {
 
 # 假 handle64：close.txt 決定關閉時的行為
 #   ok = 真的關掉 / fail = 回報失敗 / lie = 回報成功但沒有關
+# early.txt 記錄啟動遊戲後，掃描時 handle 真的還沒出現的次數
 # system.txt 存在時，第二次掃描起回報一個無法存取的系統進程（PID 4）
 $FakeHandle = @'
 @echo off
@@ -241,6 +242,7 @@ for %%f in ("%~dp0ready_*") do if "%%~xf"=="" (
   if defined H (set F=1& echo D2R.exe            pid: !N:ready_=!   type: Event          !H!: \Sessions\1\BaseNamedObjects\DiabloII Check For Other Instances)
 )
 if exist "%~dp0system.txt" if exist "%~dp0scanned" (set F=1& echo D2R.exe            pid: 4      type: Event          7EC: \Sessions\1\BaseNamedObjects\DiabloII Check For Other Instances)
+if %F%==0 if exist "%~dp0scanned" echo x>>"%~dp0early.txt"
 echo x>"%~dp0scanned"
 if %F%==0 echo No matching handles found.
 exit /b 0
@@ -426,7 +428,8 @@ foreach ($Case in $Cases) {
 $None = "沒有需要關閉的 handles"
 
 Assert "F01 群組依序啟動，最後的 handle 也關閉 (#7)" ($R.group.Started -eq 2 -and $R.group.Closed -eq 2 -and $R.group.Screen.Contains("已啟動完畢"))
-Assert "F01 handle 立即出現時不等待" ($R.group.Waits -eq 0)
+$Early = @(Get-Content "$Work\group\early.txt" -ErrorAction SilentlyContinue).Count   # 慢的電腦上，handle 可能真的晚出現
+Assert "F01 handle 已出現時不等待" ($R.group.Waits -eq $Early) "等待 $($R.group.Waits) 次，實際未出現 $Early 次"
 Assert "F02 可停用最後一次關閉 (#7)" ($R.disabled.Started -eq 2 -and $R.disabled.Closed -eq 1)
 Assert "F03 handle 較晚出現時會等到 (#5)" ($R.slow.Started -eq 2 -and $R.slow.Closed -eq 2 -and $R.slow.Waits -gt 0)
 Assert "F04 handle 一直沒出現時，約 20 秒後繼續 (#5)" ($R.never.Log -match '等待 handle 逾時 \(2\d 秒\)' -and $R.never.Screen.Contains("[提示] 遊戲已啟動"))
