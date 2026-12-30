@@ -6,6 +6,9 @@
 $script:TokenRegistryPath = "HKCU:\SOFTWARE\Blizzard Entertainment\Battle.net\Launch Options\OSI"
 $script:TokenLoginUrl = "https://us.battle.net/login/en/?externalChallenge=login&app=OSI"
 $script:TokenWaitSeconds = 180   # 等待上一個遊戲登入的上限
+$script:LoginPort = 1119         # 遊戲登入後，會一直保持和暴雪這個連接埠的連線
+$script:LoginStableSeconds = 3   # 連線要維持這麼久才算登入；登入失敗時不到 1 秒就會斷線
+$script:ManualWaitSeconds = 60   # 等這麼久還沒偵測到，才開放手動繼續
 $script:PendingToken = $null     # 已啟動、但可能還沒用掉 Token 的遊戲
 
 Add-Type -AssemblyName System.Security
@@ -36,16 +39,14 @@ function Set-GameToken {
     Set-ItemProperty -Path $script:TokenRegistryPath -Name "WEB_TOKEN" -Value $Data -Type Binary -ErrorAction Stop
 }
 
-function Get-GameTokenState {
-    $Value = (Get-ItemProperty -Path $script:TokenRegistryPath -Name "WEB_TOKEN" -ErrorAction SilentlyContinue).WEB_TOKEN
-    if ($Value) { return [Convert]::ToBase64String([byte[]]$Value) }
-    return ""
+function Test-GameConnected {
+    param([int]$ProcessID)
+    return [bool](Get-NetTCPConnection -OwningProcess $ProcessID -RemotePort $script:LoginPort -State Established -ErrorAction SilentlyContinue)
 }
 
-# 遊戲視窗出現後才記錄，因為啟動時也可能改寫一次
 function Set-PendingToken {
     param([int]$ProcessID, [string]$DisplayName)
-    $script:PendingToken = @{ ProcessID = $ProcessID; DisplayName = $DisplayName; State = Get-GameTokenState }
+    $script:PendingToken = @{ ProcessID = $ProcessID; DisplayName = $DisplayName }
 }
 
 # 是否按下 Enter；輸入被重新導向時無法偵測，視為沒有按
@@ -61,26 +62,37 @@ function Wait-PendingToken {
     if (-not $script:PendingToken) { return $true }
     $Pending = $script:PendingToken
     $Timer = [Diagnostics.Stopwatch]::StartNew()
-    $Shown = $false
+    $ConnectedAt = $null
+    $Shown = $false; $ManualShown = $false
     while ($true) {
         if (-not (Get-Process -Id $Pending.ProcessID -ErrorAction SilentlyContinue)) {
             Write-Log "上一個 Token 遊戲已關閉，不需要等待 - $($Pending.DisplayName)" "INFO"
             break
         }
-        if ((Get-GameTokenState) -ne $Pending.State) {
+        $Elapsed = $Timer.Elapsed.TotalSeconds
+        if (-not (Test-GameConnected $Pending.ProcessID)) {
+            $ConnectedAt = $null
+        } elseif ($null -eq $ConnectedAt) {
+            $ConnectedAt = $Elapsed
+        } elseif ($Elapsed - $ConnectedAt -ge $script:LoginStableSeconds) {
             Write-Host "  [成功] $($Pending.DisplayName) 已登入" -ForegroundColor Green
-            Write-Log "上一個 Token 遊戲已登入，等了 $([int]$Timer.Elapsed.TotalSeconds) 秒 - $($Pending.DisplayName)" "SUCCESS"
+            Write-Log "上一個 Token 遊戲已登入，等了 $([int]$Elapsed) 秒 - $($Pending.DisplayName)" "SUCCESS"
             break
         }
-        if (-not $Shown) {
+        if (-not $Shown -and $null -eq $ConnectedAt) {
             Write-Host "  [等待] 「$($Pending.DisplayName)」還沒登入，請到它的遊戲視窗按任意鍵，進到角色畫面" -ForegroundColor Yellow
-            Write-Host "         登入後會自動繼續。如果已經看到角色畫面卻沒有繼續，請回到這裡按 Enter" -ForegroundColor Yellow
-            Write-Host "         （太早按 Enter，兩個遊戲可能會登入同一個帳號）" -ForegroundColor Gray
-            Test-EnterPressed | Out-Null   # 清掉之前多按的鍵
+            Write-Host "         登入後會自動繼續，不用回來按任何鍵（最多等 $script:TokenWaitSeconds 秒）" -ForegroundColor Yellow
             $Shown = $true
-        } elseif (Test-EnterPressed) {
-            Write-Log "使用者按 Enter 繼續，等了 $([int]$Timer.Elapsed.TotalSeconds) 秒 - $($Pending.DisplayName)" "INFO"
-            break
+        }
+        if ($Elapsed -ge $script:ManualWaitSeconds) {
+            $Pressed = Test-EnterPressed
+            if (-not $ManualShown) {
+                Write-Host "  [提示] 如果「$($Pending.DisplayName)」已經看到角色畫面，請按 Enter 繼續；還沒看到就不要按" -ForegroundColor Yellow
+                $ManualShown = $true
+            } elseif ($Pressed) {
+                Write-Log "使用者按 Enter 繼續，等了 $([int]$Elapsed) 秒 - $($Pending.DisplayName)" "INFO"
+                break
+            }
         }
         if ($Timer.Elapsed.TotalSeconds -ge $script:TokenWaitSeconds) {
             Write-Host "  [停止] 等不到 $($Pending.DisplayName) 登入，為避免登入錯帳號，不啟動其他遊戲" -ForegroundColor Red

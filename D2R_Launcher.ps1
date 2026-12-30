@@ -1668,7 +1668,7 @@ function Show-Menu {
 # 主迴圈
 do {
     Show-Menu
-    $Choice = Read-Host "請選擇"
+    $Choice = (Read-Host "請選擇（可一次開多個，例如 2,3 或 2-5 或 G1）").Trim()
 
     switch ($Choice.ToUpper()) {
         "A" {
@@ -1726,31 +1726,22 @@ do {
             exit 0
         }
         default {
-            # 檢查是否為群組選擇 (G1, G2, G3...)
-            if ($Choice -match '^G(\d+)$') {
-                $GroupIndex = [int]$Matches[1] - 1
-                if ($GroupIndex -ge 0 -and $GroupIndex -lt $Groups.Count) {
-                    $SelectedGroup = $Groups[$GroupIndex]
+            # 帳號或群組，可以混合，例如 1、2,3、2-5、G1、G1,4
+            $Numbers = ConvertTo-AccountNumbers (Expand-GroupNumbers $Choice) $Accounts.Count
+            if ($Choice -match '^G(\d{1,3})$' -and $Numbers) {
+                $Label = "群組 '$($Groups[[int]$Matches[1] - 1].DisplayName)'"
+            } elseif ($Numbers) {
+                $Label = "帳號 $($Numbers -join ',')"
+            }
+            if ($Numbers) {
+                if ($Numbers.Count -gt 1) {
                     Write-Host ""
-                    Write-Host "開始啟動群組: $($SelectedGroup.DisplayName)" -ForegroundColor Green
-                    Write-Host "包含帳號: $($SelectedGroup.AccountIndices -join ', ')" -ForegroundColor Gray
-                    Write-Host ""
-
-                    Start-D2RAccounts -AccountNumbers $SelectedGroup.AccountIndices -Label "群組 '$($SelectedGroup.DisplayName)'"
-                } else {
-                    Write-Host ""
-                    Write-Host "無效的群組編號！" -ForegroundColor Red
-                    Start-Sleep -Seconds 1
+                    Write-Host "依序啟動: $(($Numbers | ForEach-Object { $Accounts[$_ - 1].DisplayName }) -join '、')" -ForegroundColor Green
                 }
-            }
-            # 檢查是否為帳號選擇 (1, 2, 3...)
-            elseif ($Choice -match '^\d+$' -and [int]$Choice -ge 1 -and [int]$Choice -le $Accounts.Count) {
-                Start-D2RAccounts -AccountNumbers ([int]$Choice) -Label "帳號 $Choice"
-            }
-            # 無效選擇
-            else {
+                Start-D2RAccounts -AccountNumbers $Numbers -Label $Label
+            } else {
                 Write-Host ""
-                Write-Host "無效選擇！請重新輸入" -ForegroundColor Red
+                Write-Host "沒有這個選項，請重新輸入" -ForegroundColor Red
                 Start-Sleep -Seconds 1
             }
         }

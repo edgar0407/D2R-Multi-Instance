@@ -167,20 +167,28 @@ if (Test-Path (Join-Path $Root ".git")) {
     foreach ($Name in "config.ini.bak", "config.ini.new", "secrets.json") { git -C $Root check-ignore -q $Name; Assert "B17 Git 會忽略 $Name" ($LASTEXITCODE -eq 0) }
     git -C $Root check-ignore -q --no-index config.ini.sample; Assert "B17 設定檔範本沒有被忽略" ($LASTEXITCODE -ne 0)
 }
-foreach ($Case in @(@("1,3", "1 3"), @("2", "2"), @("1、2", "1 2"), @("0", ""), @("4", ""), @("a", ""), @("", ""))) { Assert-Equal "F13 帳號編號「$($Case[0])」" "$(ConvertTo-AccountNumbers $Case[0] 3)" $Case[1] }
+foreach ($Case in @(@("1,3", "1 3"), @("2", "2"), @("1-3", "1 2 3"), @("2 - 3,1", "2 3 1"), @("2-4", ""), @("0-2", ""), @("1-", ""), @("2,2-3", "2 3"), @("1、2", "1 2"), @("0", ""), @("4", ""), @("a", ""), @("", ""))) { Assert-Equal "F13 帳號編號「$($Case[0])」" "$(ConvertTo-AccountNumbers $Case[0] 3)" $Case[1] }
 $Groups = @(@{ AccountIndices = @(1, 3) }, @{ AccountIndices = @(2) })
 foreach ($Case in @(@("G1", "1 3"), @("g1,2", "1 3 2"), @("G1,G2", "1 3 2"), @("G1,1", "1 3"), @("G3", ""), @("1,3", "1 3"))) { Assert-Equal "F13 帳號或群組「$($Case[0])」" "$(ConvertTo-AccountNumbers (Expand-GroupNumbers $Case[0]) 3)" $Case[1] }
 $Groups = @()
 foreach ($Case in @(@("1280x720", $true), @("1280*720", $false), @("", $false))) { Assert "F13 視窗大小「$($Case[0])」" ((Test-WindowSize $Case[0]) -eq $Case[1]) }
 
-# 偵測不到登入時，按 Enter 可以繼續（取代按鍵與登錄檔讀取）
+# 等待登入：取代連線與按鍵的偵測
 & {
     function Write-Log { }
-    function Get-GameTokenState { "same" }
-    function Test-EnterPressed { $script:EnterCalls++; return $script:EnterCalls -gt 1 }
-    $script:EnterCalls = 0
-    $script:PendingToken = @{ ProcessID = $PID; DisplayName = "x"; State = "same" }
-    Assert "B21 偵測不到登入時，按 Enter 可以繼續" ((Wait-PendingToken 6>$null) -and $null -eq $script:PendingToken -and $script:EnterCalls -eq 2)
+    function Test-EnterPressed { $script:EnterCalls++; return $true }
+    function Test-GameConnected { $script:Polls++; return (& $script:Connected $script:Polls) }
+    $script:TokenWaitSeconds = 4; $script:LoginStableSeconds = 1.5
+    foreach ($Case in @(
+        , @("登入後保持連線才繼續", { $true }, 60, $true, 0)
+        , @("連線一下就斷，不算登入", { param($n) $n % 2 -eq 0 }, 60, $false, 0)
+        , @("還沒開放手動繼續時，按 Enter 沒有作用", { $false }, 60, $false, 0)
+        , @("一直偵測不到時，可以按 Enter 繼續", { $false }, 1, $true, 2)
+    )) {
+        $script:EnterCalls = 0; $script:Polls = 0; $script:Connected = $Case[1]; $script:ManualWaitSeconds = $Case[2]
+        $script:PendingToken = @{ ProcessID = $PID; DisplayName = "x" }
+        Assert "B21 $($Case[0])" ((Wait-PendingToken 6>$null) -eq $Case[3] -and $script:EnterCalls -eq $Case[4]) "Enter 檢查 $script:EnterCalls 次"
+    }
 }
 
 # ==========================================
@@ -190,7 +198,7 @@ New-Item -ItemType Directory -Force $Work | Out-Null
 $FakeGame = Join-Path $Work "FakeGame.exe"
 
 # 假遊戲：顯示視窗、記錄啟動參數，並建立真正的 Windows event handle
-# game.txt: handle 延遲秒數（-1 = 不建立）,存活秒數,Token 登入秒數（-1 = 不登入）
+# game.txt: handle 延遲秒數（-1 = 不建立）,存活秒數,登入秒數（-1 = 連線後立刻斷線）
 Add-Type -OutputAssembly $FakeGame -OutputType WindowsApplication -ReferencedAssemblies System.Windows.Forms, System.Drawing, System.Security -TypeDefinition @'
 using System;
 using System.IO;
@@ -200,6 +208,7 @@ class FakeGame {
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern IntPtr CreateEvent(IntPtr sa, bool manual, bool state, string name);
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern IntPtr OpenEvent(uint access, bool inherit, string name);
     [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
+    static System.Net.Sockets.TcpClient server;
     [STAThread] static void Main(string[] args) {
         string dir = AppDomain.CurrentDomain.BaseDirectory;
         string[] cfg = File.ReadAllText(dir + "game.txt").Split(',');
@@ -230,7 +239,8 @@ class FakeGame {
                 if (probe != IntPtr.Zero) CloseHandle(probe);
                 else { gone = true; File.Delete(ready); File.WriteAllText(dir + "closed_" + pid, "x"); }
             }
-            if (token && !logged && login >= 0 && age >= login) { logged = true; Microsoft.Win32.Registry.SetValue(reg, "WEB_TOKEN", Guid.NewGuid().ToByteArray(), Microsoft.Win32.RegistryValueKind.Binary); }
+            if (token && login < 0 && age >= 1) { new System.Net.Sockets.TcpClient("127.0.0.1", int.Parse(File.ReadAllText(dir + "port.txt"))).Close(); }
+            if (token && !logged && login >= 0 && age >= login) { logged = true; server = new System.Net.Sockets.TcpClient("127.0.0.1", int.Parse(File.ReadAllText(dir + "port.txt"))); Microsoft.Win32.Registry.SetValue(reg, "WEB_TOKEN", Guid.NewGuid().ToByteArray(), Microsoft.Win32.RegistryValueKind.Binary); }
             if (age >= life) Application.Exit();
         };
         timer.Start(); Application.Run(form);
@@ -301,22 +311,27 @@ $Cases = @(
     @{ Name = "profile";   Keys = "G1"; Profile = $true }
     @{ Name = "winset";    Keys = "S`r`n1`r`n`r`n`r`n`r`nG1" }
     @{ Name = "wingroup";  Keys = "S`r`nG1`r`n4`r`n2" }
+    @{ Name = "multi";     Keys = "1-2" }
     @{ Name = "winoff";    Keys = "S`r`n0"; Profile = $true }
     @{ Name = "report";    Keys = "1`r`n`r`nD" }
 )
 # 模組中需要替換的部分：避免碰到真的登錄檔、剪貼簿、瀏覽器與存檔
 $ModuleSwaps = @(
     , @("Token", '"HKCU:\SOFTWARE\Blizzard Entertainment\Battle.net\Launch Options\OSI"', '"HKCU:\{REG}"')
-    , @("Token", '$script:TokenWaitSeconds = 180', '$script:TokenWaitSeconds = 8')
+    , @("Token", '$script:TokenWaitSeconds = 180', '$script:TokenWaitSeconds = 20')
+    , @("Token", '$script:LoginPort = 1119', '$script:LoginPort = {PORT}')
     , @("Token", 'Get-Clipboard -Raw', '"http://localhost:0/?ST={TOKEN}&x=1"')
     , @("Token", 'Set-Clipboard -Value " "', '$null = 0')
     , @("Setup", 'Read-Host $Prompt -AsSecureString', '$($Typed = Read-Host $Prompt; if ($Typed) { ConvertTo-SecureString $Typed -AsPlainText -Force } else { New-Object Security.SecureString })')
     , @("Setup", '$Game = Find-D2RGame', '$Game = ""')
     , @("Settings", 'if (-not $script:SavedGamesDir)', '$script:SavedGamesDir = "{DIR}\saved"; if ($false)')
 )
-if ($ModuleSwaps.Count -ne 7 -or @($ModuleSwaps | Where-Object { $_.Count -ne 3 }).Count -gt 0) { throw "測試的替換清單格式錯誤，已停止" }
+if ($ModuleSwaps.Count -ne 8 -or @($ModuleSwaps | Where-Object { $_.Count -ne 3 }).Count -gt 0) { throw "測試的替換清單格式錯誤，已停止" }
 $GameSettings = "{`r`n    `"Gamma`": 155,`r`n    `"Screen Resolution (Windowed)`": `"3000x1400`",`r`n    `"Master Volume`": 30`r`n}"
 $SmallSettings = $GameSettings.Replace("3000x1400", "1280x720")
+# 代替暴雪伺服器：只接受連線
+$Listener = New-Object Net.Sockets.TcpListener ([Net.IPAddress]::Loopback), 0
+$Listener.Start(200); $LoginPort = $Listener.LocalEndpoint.Port
 $RegBase = "Software\D2R-Tests-$PID"
 function New-SecretJson {
     param([hashtable]$Items)
@@ -349,7 +364,7 @@ foreach ($Case in $Cases) {
         $Text = [IO.File]::ReadAllText($Module.FullName).Replace('-Name "D2R"', "-Name `"$($Case.Process)`"")
         foreach ($Swap in $ModuleSwaps | Where-Object { $_[0] -eq $Module.BaseName }) {
             if (-not $Text.Contains($Swap[1])) { throw "lib\$($Module.Name) 中找不到要替換的內容，請更新測試: $($Swap[1])" }
-            $Text = $Text.Replace($Swap[1], $Swap[2].Replace('{DIR}', $Dir).Replace('{REG}', "$RegBase\$($Case.Name)").Replace('{TOKEN}', $Token1))
+            $Text = $Text.Replace($Swap[1], $Swap[2].Replace('{DIR}', $Dir).Replace('{REG}', "$RegBase\$($Case.Name)").Replace('{TOKEN}', $Token1).Replace('{PORT}', "$LoginPort"))
         }
         # 沒有完全隔離就停止，絕對不能碰到使用者真的資料
         $Danger = [regex]::Match($Text, 'Blizzard Entertainment\\Battle\.net|Start-Process "msedge|= [^\r\n]*Get-Clipboard|Set-Clipboard|\$Game = Find-D2RGame|-AsSecureString')
@@ -357,6 +372,7 @@ foreach ($Case in $Cases) {
         if ($Module.BaseName -eq "Settings" -and -not $Text.Contains("`"$Dir\saved`"")) { throw "測試沒有隔離遊戲存檔位置，已停止" }
         [IO.File]::WriteAllText("$Dir\lib\$($Module.Name)", $Text, $Utf8Bom)
     }
+    [IO.File]::WriteAllText("$Dir\port.txt", "$LoginPort")
     [IO.File]::WriteAllText("$Dir\reg.txt", "$RegBase\$($Case.Name)")
     [IO.File]::WriteAllText("$Dir\saved\Diablo II Resurrected\Settings.json", $GameSettings)
     $Secrets = switch ($Case.Secrets) {
@@ -448,6 +464,7 @@ $None = "沒有需要關閉的 handles"
 Assert "F01 群組依序啟動，最後的 handle 也關閉 (#7)" ($R.group.Started -eq 2 -and $R.group.Closed -eq 2 -and $R.group.Screen.Contains("已啟動完畢"))
 $Early = @(Get-Content "$Work\group\early.txt" -ErrorAction SilentlyContinue).Count   # 慢的電腦上，handle 可能真的晚出現
 Assert "F01 handle 已出現時不等待" ($R.group.Waits -eq $Early) "等待 $($R.group.Waits) 次，實際未出現 $Early 次"
+Assert "F16 可用範圍一次啟動多個帳號" ($R.multi.Started -eq 2 -and $R.multi.Screen.Contains("帳號 1,2 已啟動完畢"))
 Assert "F02 可停用最後一次關閉 (#7)" ($R.disabled.Started -eq 2 -and $R.disabled.Closed -eq 1)
 Assert "F03 handle 較晚出現時會等到 (#5)" ($R.slow.Started -eq 2 -and $R.slow.Closed -eq 2 -and $R.slow.Waits -gt 0)
 Assert "F04 handle 一直沒出現時，約 20 秒後繼續 (#5)" ($R.never.Log -match '等待 handle 逾時 \(2\d 秒\)' -and $R.never.Screen.Contains("[提示] 遊戲已啟動"))

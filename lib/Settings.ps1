@@ -14,15 +14,18 @@ function Test-WindowSize {
     return $Size -match '^\d{3,5}x\d{3,5}$'
 }
 
-# 解析「1,3」這類帳號編號；有任何一個不正確就回傳 $null
+# 解析「1」「1,3」「2-5」這類帳號編號；有任何一個不正確就回傳 $null
 function ConvertTo-AccountNumbers {
     param([string]$Text, [int]$Count)
-    $Numbers = @("$Text" -split '[,，、\s]+' | Where-Object { $_ } | Select-Object -Unique)
-    if ($Numbers.Count -eq 0) { return $null }
-    foreach ($Number in $Numbers) {
-        if ($Number -notmatch '^\d{1,4}$' -or [int]$Number -lt 1 -or [int]$Number -gt $Count) { return $null }
+    $Numbers = @()
+    foreach ($Part in ("$Text" -replace '\s*[-~～]\s*', '-') -split '[,，、\s]+' | Where-Object { $_ }) {
+        if ($Part -notmatch '^(\d{1,4})(?:-(\d{1,4}))?$') { return $null }
+        $First = [int]$Matches[1]; $Last = if ($Matches[2]) { [int]$Matches[2] } else { $First }
+        if ([Math]::Min($First, $Last) -lt 1 -or [Math]::Max($First, $Last) -gt $Count) { return $null }
+        $Numbers += $First..$Last
     }
-    return , [int[]]$Numbers
+    if ($Numbers.Count -eq 0) { return $null }
+    return , [int[]]@($Numbers | Select-Object -Unique)
 }
 
 # 把「G1」換成群組裡的帳號，例如「G1,4」→「1,2,3,5,4」；沒有這個群組時保留原文，之後會視為錯誤
@@ -120,7 +123,7 @@ function Set-WindowRule {
     }
     for ($i = 0; $i -lt $Groups.Count; $i++) { Write-Host "  [G$($i + 1)] $($Groups[$i].DisplayName)（帳號 $($Groups[$i].AccountIndices -join ',')）" }
     if ($Rule) { Write-Host "  [0] 停用，不再調整視窗大小" }
-    $Answer = (Read-Host "請輸入編號，例如 1 或 1,3 或 G1（直接按 Enter 取消）").Trim()
+    $Answer = (Read-Host "請輸入編號，例如 1 或 1,3 或 2-5 或 G1（直接按 Enter 取消）").Trim()
     if (-not $Answer) { Write-Host "已取消，沒有變更" -ForegroundColor Gray; return }
     if ($Rule -and $Answer -eq "0") {
         if (Set-IniValue -Path $ConfigPath -Section "General" -Key "MainAccounts" -Value "") {
