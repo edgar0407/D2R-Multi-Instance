@@ -129,8 +129,15 @@ function Show-SecretMenu {
         Write-Host "  [$($i + 1)] $($script:SecretKinds[$Kind]) - $Id（$($All[$Names[$i]].Saved) 儲存）"
     }
     Write-Host ""
-    Write-Host "刪除後，要重新輸入才能登入。" -ForegroundColor Yellow
-    $Choice = (Read-Host "輸入編號刪除單筆，輸入 ALL 刪除全部，直接按 Enter 取消").Trim()
+    Write-Host "要刪除嗎？" -ForegroundColor Cyan
+    Write-Host "  輸入編號（例如 1）  只刪除那一筆"
+    Write-Host "  輸入大寫 ALL        刪除上面全部"
+    Write-Host "  直接按 Enter        不刪除，返回選單"
+    Write-Host ""
+    Write-Host "只會刪除這台電腦保存的資料，不影響你的遊戲帳號。" -ForegroundColor Gray
+    Write-Host "刪除後，要重新輸入密碼（選單 [N]）或取得 Token（選單 [T]），才能再用啟動器登入。" -ForegroundColor Yellow
+    Write-Host ""
+    $Choice = (Read-Host "請輸入").Trim()
 
     $Targets = @()
     if ($Choice -ceq "ALL") {
@@ -139,7 +146,7 @@ function Show-SecretMenu {
         $Targets = @($Names[[int]$Choice - 1])
     }
     if ($Targets.Count -eq 0) {
-        Write-Host "已取消，沒有刪除任何資料" -ForegroundColor Gray
+        Write-Host "沒有刪除任何資料" -ForegroundColor Gray
         return
     }
     foreach ($Name in $Targets) {
