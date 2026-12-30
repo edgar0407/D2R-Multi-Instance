@@ -85,7 +85,7 @@ ProtectPasswords=true
 # 預設登入方式 (Password/Token) - 當帳號未指定時使用
 DefaultLoginMethod=Password
 
-# 視窗大小：主帳號用大視窗，其他帳號用小視窗（建議在選單按 [S] 設定，留空 = 不調整）
+# 視窗大小：會玩的帳號用大視窗，其他帳號用小視窗（建議在選單按 [S] 設定，留空 = 不調整）
 MainAccounts=
 MainWindowSize=
 OtherWindowSize=

@@ -1,5 +1,5 @@
 ﻿# ==========================================
-# 視窗大小：主帳號用大視窗，其他帳號一律用小視窗
+# 視窗大小：會玩的帳號用大視窗，其他帳號一律用小視窗
 # 啟動前只修改遊戲 Settings.json 裡的視窗解析度，其他選項不變
 # ==========================================
 $script:SavedGamesDir = (Get-ItemProperty "HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\Shell Folders" -ErrorAction SilentlyContinue)."{4C5C32FF-BB9D-43B0-B5B4-2D72E54EAAA4}"
@@ -23,6 +23,15 @@ function ConvertTo-AccountNumbers {
         if ($Number -notmatch '^\d{1,4}$' -or [int]$Number -lt 1 -or [int]$Number -gt $Count) { return $null }
     }
     return , [int[]]$Numbers
+}
+
+# 把「G1」換成群組裡的帳號，例如「G1,4」→「1,2,3,5,4」；沒有這個群組時保留原文，之後會視為錯誤
+function Expand-GroupNumbers {
+    param([string]$Text)
+    $Parts = foreach ($Part in $Text -split '[,，、\s]+') {
+        if ($Part -match '^[Gg](\d{1,3})$' -and [int]$Matches[1] -ge 1 -and [int]$Matches[1] -le $Groups.Count) { $Groups[[int]$Matches[1] - 1].AccountIndices -join "," } else { $Part }
+    }
+    return $Parts -join ","
 }
 
 # 從 [General] 讀取設定；沒有設定或內容不正確時回傳 $null
@@ -85,8 +94,8 @@ function Set-GameWindowSize {
 }
 
 function Select-WindowSize {
-    param([string[]]$Sizes, [string]$Note)
-    for ($i = 0; $i -lt $Sizes.Count; $i++) { Write-Host "  [$($i + 1)] $($Sizes[$i])$(if ($i -eq 0) { $Note })" }
+    param([string[]]$Sizes, [hashtable]$Notes)
+    for ($i = 0; $i -lt $Sizes.Count; $i++) { Write-Host "  [$($i + 1)] $($Sizes[$i])$(if ($Notes[$Sizes[$i]]) { "（$($Notes[$Sizes[$i]])）" })" }
     while ($true) {
         $Choice = (Read-Host "請輸入編號（直接按 Enter 選 1）").Trim()
         if (-not $Choice) { return $Sizes[0] }
@@ -102,15 +111,16 @@ function Set-WindowRule {
     $Rule = $script:WindowRule
     Write-Host ""
     Write-Host "===== 視窗大小 =====" -ForegroundColor Cyan
-    Write-Host "主帳號用大視窗，其他帳號一律用小視窗，減少電腦負擔。設定一次就會一直套用。"
+    Write-Host "會玩的帳號用大視窗，其他掛著的帳號用小視窗，減少電腦負擔。設定一次就會一直套用。"
     Write-Host ""
-    Write-Host "步驟 1  哪個是主帳號？" -ForegroundColor Cyan
+    Write-Host "步驟 1  哪些是會玩的帳號？" -ForegroundColor Cyan
     for ($i = 0; $i -lt $Accounts.Count; $i++) {
-        $Now = if ($Rule) { if ($Rule.Main -contains ($i + 1)) { "（主帳號 $($Rule.MainSize)）" } else { "（$($Rule.OtherSize)）" } }
+        $Now = if ($Rule) { if ($Rule.Main -contains ($i + 1)) { "（會玩，$($Rule.MainSize)）" } else { "（$($Rule.OtherSize)）" } }
         Write-Host "  [$($i + 1)] $($Accounts[$i].DisplayName)$Now"
     }
+    for ($i = 0; $i -lt $Groups.Count; $i++) { Write-Host "  [G$($i + 1)] $($Groups[$i].DisplayName)（帳號 $($Groups[$i].AccountIndices -join ',')）" }
     if ($Rule) { Write-Host "  [0] 停用，不再調整視窗大小" }
-    $Answer = (Read-Host "請輸入編號，可以多個，例如 1,2（直接按 Enter 取消）").Trim()
+    $Answer = (Read-Host "請輸入編號，例如 1 或 1,3 或 G1（直接按 Enter 取消）").Trim()
     if (-not $Answer) { Write-Host "已取消，沒有變更" -ForegroundColor Gray; return }
     if ($Rule -and $Answer -eq "0") {
         if (Set-IniValue -Path $ConfigPath -Section "General" -Key "MainAccounts" -Value "") {
@@ -119,24 +129,25 @@ function Set-WindowRule {
         }
         return
     }
-    $Main = ConvertTo-AccountNumbers $Answer $Accounts.Count
+    $Main = ConvertTo-AccountNumbers (Expand-GroupNumbers $Answer) $Accounts.Count
     if (-not $Main) { Write-Host "[錯誤] 沒有這個編號，沒有變更" -ForegroundColor Red; return }
 
     # 小號關閉遊戲時會把小視窗寫回遊戲設定，所以已設定過就以設定值為準
     $Current = if ($Rule) { $Rule.MainSize } else { Get-GameWindowSize $DefaultLaunchArgs $DefaultD2RGamePath }
     Write-Host ""
-    Write-Host "步驟 2  主帳號的視窗要多大？" -ForegroundColor Cyan
-    $Sizes = @(@($Current, "1920x1080", "2560x1440", "1600x900") | Where-Object { Test-WindowSize $_ } | Select-Object -Unique)
-    $MainSize = Select-WindowSize $Sizes $(if ($Sizes[0] -eq $Current) { "（目前的大小）" })
+    Write-Host "步驟 2  會玩的帳號，視窗要多大？" -ForegroundColor Cyan
+    $Notes = @{ "4096x2160" = "4K"; "2048x1152" = "2K"; "1920x1080" = "1080p"; "1600x900" = "筆電常用"; "1366x768" = "小筆電常用" }
+    if ($Current) { $Notes[$Current] = "目前的大小" }
+    $MainSize = Select-WindowSize @(@($Current, "4096x2160", "2048x1152", "1920x1080", "1600x900", "1366x768") | Where-Object { Test-WindowSize $_ } | Select-Object -Unique) $Notes
     Write-Host ""
-    Write-Host "步驟 3  其他帳號的視窗要多大？" -ForegroundColor Cyan
-    $OtherSize = Select-WindowSize @("1280x720", "1600x900", "1920x1080") "（建議）"
+    Write-Host "步驟 3  其他掛著的帳號，視窗要多大？" -ForegroundColor Cyan
+    $OtherSize = Select-WindowSize @("1280x720", "1366x768", "1600x900", "1920x1080") @{ "1280x720" = "建議" }
 
     foreach ($Item in @(@("MainWindowSize", $MainSize), @("OtherWindowSize", $OtherSize), @("MainAccounts", ($Main -join ",")))) {
         if (-not (Set-IniValue -Path $ConfigPath -Section "General" -Key $Item[0] -Value $Item[1])) { return }
     }
     $script:WindowRule = @{ Main = $Main; MainSize = $MainSize; OtherSize = $OtherSize }
-    Write-Log "視窗大小設定: 主帳號 $($Main -join ',') = $MainSize，其他 = $OtherSize" "SUCCESS"
+    Write-Log "視窗大小設定: 會玩的帳號 $($Main -join ',') = $MainSize，其他 = $OtherSize" "SUCCESS"
     Write-Host ""
     Write-Host "✓ 設定完成，下次啟動遊戲就會套用" -ForegroundColor Green
     for ($i = 0; $i -lt $Accounts.Count; $i++) {

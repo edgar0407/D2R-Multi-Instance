@@ -381,7 +381,7 @@ foreach ($Section in $AccountSections) {
     $Accounts += $Account
 }
 
-# 主帳號用大視窗，其他帳號用小視窗（選單 [S]）
+# 會玩的帳號用大視窗，其他帳號用小視窗（選單 [S]）
 $script:WindowRule = Get-WindowRule $Config["General"] $Accounts.Count
 
 # 將無效帳號資訊存為全域變數供選單使用
@@ -1551,7 +1551,7 @@ function Start-D2RAccounts {
         }
     }
 
-    # 還原成主帳號的大小，之後從 Battle.net 開遊戲才不會變成小視窗
+    # 還原成會玩的帳號的大小，之後從 Battle.net 開遊戲才不會變成小視窗
     if ($script:SmallWindowUsed) {
         Set-GameWindowSize -Size $script:WindowRule.MainSize -LaunchArgs $Account.LaunchArgs -D2RGamePath $Account.D2RGamePath
         $script:SmallWindowUsed = $false
@@ -1658,7 +1658,7 @@ function Show-Menu {
     Write-Host "  [T] 取得或更新 Token" -ForegroundColor White
     Write-Host "  [N] 新增帳號或修改密碼" -ForegroundColor White
     Write-Host "  [K] 查看或刪除已保存的密碼與 Token" -ForegroundColor White
-    Write-Host "  [S] 設定視窗大小（主帳號大、其他小）" -ForegroundColor White
+    Write-Host "  [S] 設定視窗大小（會玩的大、其他小）" -ForegroundColor White
     Write-Host "  [D] 產生診斷報告" -ForegroundColor White
     Write-Host "  [Q] 退出" -ForegroundColor Red
     Write-Host ""

@@ -168,6 +168,9 @@ if (Test-Path (Join-Path $Root ".git")) {
     git -C $Root check-ignore -q --no-index config.ini.sample; Assert "B17 設定檔範本沒有被忽略" ($LASTEXITCODE -ne 0)
 }
 foreach ($Case in @(@("1,3", "1 3"), @("2", "2"), @("1、2", "1 2"), @("0", ""), @("4", ""), @("a", ""), @("", ""))) { Assert-Equal "F13 帳號編號「$($Case[0])」" "$(ConvertTo-AccountNumbers $Case[0] 3)" $Case[1] }
+$Groups = @(@{ AccountIndices = @(1, 3) }, @{ AccountIndices = @(2) })
+foreach ($Case in @(@("G1", "1 3"), @("g1,2", "1 3 2"), @("G1,G2", "1 3 2"), @("G1,1", "1 3"), @("G3", ""), @("1,3", "1 3"))) { Assert-Equal "F13 帳號或群組「$($Case[0])」" "$(ConvertTo-AccountNumbers (Expand-GroupNumbers $Case[0]) 3)" $Case[1] }
+$Groups = @()
 foreach ($Case in @(@("1280x720", $true), @("1280*720", $false), @("", $false))) { Assert "F13 視窗大小「$($Case[0])」" ((Test-WindowSize $Case[0]) -eq $Case[1]) }
 
 # 偵測不到登入時，按 Enter 可以繼續（取代按鍵與登錄檔讀取）
@@ -297,6 +300,7 @@ $Cases = @(
     @{ Name = "wizard";    Raw = "{DIR}\g\D2R.exe`r`nw1@test.invalid`r`nwiz pw`r`nWizName`r`nus`r`n`r`nQ`r`n" }
     @{ Name = "profile";   Keys = "G1"; Profile = $true }
     @{ Name = "winset";    Keys = "S`r`n1`r`n`r`n`r`n`r`nG1" }
+    @{ Name = "wingroup";  Keys = "S`r`nG1`r`n4`r`n2" }
     @{ Name = "winoff";    Keys = "S`r`n0"; Profile = $true }
     @{ Name = "report";    Keys = "1`r`n`r`nD" }
 )
@@ -506,6 +510,7 @@ Assert "F13 沒有設定時不碰遊戲設定" (-not (Test-Path "$Work\group\pro
 $Seen = Get-Launched "winset" "settings_*"
 Assert "F13 在選單設定後立即套用" ($Seen.Count -eq 2 -and $Seen[0] -ceq $GameSettings -and $Seen[1] -ceq $SmallSettings)
 Assert "F13 視窗設定寫入設定檔" ((Read-Case "winset\config.ini") -match '(?s)\[General\][^\[]*MainWindowSize=3000x1400\s+OtherWindowSize=1280x720\s+MainAccounts=1\s')
+Assert "F13 用群組指定會玩的帳號，並選擇其他大小" ((Read-Case "wingroup\config.ini") -match 'MainWindowSize=1920x1080\s+OtherWindowSize=1366x768\s+MainAccounts=1,2\s')
 Assert "F13 可停用視窗設定" ($R.winoff.Screen.Contains("✓ 已停用") -and (Read-Case "winoff\config.ini") -match 'MainAccounts=\r?\n')
 
 $Report = @(Get-ChildItem "$Work\report\logs\D2R_Report_*.txt" -ErrorAction SilentlyContinue | ForEach-Object { [IO.File]::ReadAllText($_.FullName) }) -join ""
