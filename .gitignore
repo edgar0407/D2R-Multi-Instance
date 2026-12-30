@@ -31,5 +31,6 @@ $RECYCLE.BIN/
 # Encrypted passwords/tokens and per-account graphics profiles
 secrets.json
 secrets.json.new
-config.ini.new
+config.ini.*
+!config.ini.sample
 profiles/

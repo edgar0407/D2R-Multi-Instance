@@ -99,7 +99,11 @@ function Protect-ConfigSecrets {
         $Config[$Item.Section][$Item.Key] = ""
         $Moved++
     }
-    if ($Moved -gt 0) {
+    if ($Moved -lt $Pending.Count) {
+        $Message = "還有 $($Pending.Count - $Moved) 筆密碼沒有加密，仍以明文留在 config.ini"
+        Write-Host "⚠ $Message。不影響登入，下次啟動會再試" -ForegroundColor Yellow
+        $script:StartupErrors += $Message
+    } else {
         Write-Host "✓ 已將 $Moved 筆密碼加密保存到 secrets.json，config.ini 不再保留明文" -ForegroundColor Green
         Write-Host "  （要改密碼時，直接在 config.ini 填新密碼，下次啟動會自動加密）" -ForegroundColor Gray
     }

@@ -978,6 +978,7 @@ function Write-Log {
 # ==========================================
 Write-Log "========== 程式啟動 ==========" "INFO"
 Write-Log "版本: $($script:Version)" "INFO"
+foreach ($Message in $script:StartupErrors) { Write-Log $Message "ERROR" }
 Write-Log "PowerShell 版本: $($PSVersionTable.PSVersion)" "INFO"
 Write-Log "作業系統: $([System.Environment]::OSVersion.VersionString)" "INFO"
 Write-Log "管理員權限: 是" "INFO"

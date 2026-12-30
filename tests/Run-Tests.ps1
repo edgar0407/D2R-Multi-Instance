@@ -139,6 +139,34 @@ Assert "F12 檔案沒有明文" (-not [IO.File]::ReadAllText($script:SecretFile)
 [IO.File]::WriteAllText($script:SecretFile, "{ broken")
 $BrokenResult = Save-Secret "password" "c@d.co" "x" 6>$null
 Assert "F12 檔案損壞時不覆蓋" (-not $BrokenResult -and [IO.File]::ReadAllText($script:SecretFile) -eq "{ broken")
+
+# 檔案被其他程式鎖住
+$Locker = {
+    param($Path, $Seconds, $Ready)
+    $Stream = [IO.File]::Open($Path, "Open", "Read", "Read"); [void]$Ready.Set()
+    Start-Sleep -Seconds $Seconds; $Stream.Dispose()
+}
+foreach ($Case in @(@(1, $true), @(8, $false))) {
+    $LockDir = Join-Path $ScriptDir "lock$($Case[0])"; New-Item -ItemType Directory $LockDir | Out-Null
+    $LockIni = "$LockDir\config.ini"; $script:SecretFile = "$LockDir\secrets.json"; $script:StartupErrors = @()
+    [IO.File]::WriteAllText($LockIni, "[Account1]`r`nUsername=a@test.invalid`r`nPassword=pw1`r`n")
+    $Ready = New-Object Threading.ManualResetEvent $false
+    $Shell = [PowerShell]::Create().AddScript($Locker).AddArgument($LockIni).AddArgument($Case[0]).AddArgument($Ready)
+    $Async = $Shell.BeginInvoke(); [void]$Ready.WaitOne(10000)
+    Protect-ConfigSecrets -Config @{ Account1 = @{ Username = "a@test.invalid"; Password = "pw1" } } -Path $LockIni 6>$null
+    $Text = [IO.File]::ReadAllText($LockIni)
+    if ($Case[1]) {
+        Assert "B16 設定檔短暫被鎖住時，會重試到加密完成" ($Text -notmatch 'pw1' -and $script:StartupErrors.Count -eq 0) "$($script:StartupErrors)"
+    } else {
+        Assert "B16 設定檔一直被鎖住時，密碼不遺失並留下紀錄" ($Text -match 'Password=pw1' -and $script:StartupErrors.Count -eq 2 -and -not (Test-Path "$LockIni.new")) "$($script:StartupErrors)"
+    }
+    [void]$Shell.EndInvoke($Async); $Shell.Dispose()
+}
+Assert "B16 啟動時的錯誤會寫進日誌" ($CodeOnly -match '\$script:StartupErrors \) \{ Write-Log')
+if (Test-Path (Join-Path $Root ".git")) {
+    foreach ($Name in "config.ini.bak", "config.ini.new", "secrets.json") { git -C $Root check-ignore -q $Name; Assert "B17 Git 會忽略 $Name" ($LASTEXITCODE -eq 0) }
+    git -C $Root check-ignore -q --no-index config.ini.sample; Assert "B17 設定檔範本沒有被忽略" ($LASTEXITCODE -ne 0)
+}
 foreach ($Case in @(@("小號", $true), @("Low 1", $true), @("..\x", $false), @("_default", $false), @("a/b", $false), @("", $false))) { Assert "F13 畫質檔名稱「$($Case[0])」" ((Test-ProfileName $Case[0]) -eq $Case[1]) }
 
 # ==========================================

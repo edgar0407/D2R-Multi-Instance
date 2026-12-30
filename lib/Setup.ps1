@@ -14,23 +14,33 @@ function Read-ConfigText {
     }
 }
 
-# 先寫到暫存檔再替換，中途失敗也不會弄壞原本的設定檔
+$script:StartupErrors = @()   # 日誌功能載入前發生的錯誤，稍後補寫進日誌
+
+# 先寫到暫存檔再替換，中途失敗也不會弄壞原本的檔案
+# 防毒軟體或編輯器可能短暫鎖住檔案，所以最多重試約 5 秒
 function Write-ConfigText {
     param([string]$Path, [string]$Text, [Text.Encoding]$Encoding)
     $Temp = "$Path.new"
-    try {
-        [IO.File]::WriteAllText($Temp, $Text, $Encoding)
-        if (Test-Path -LiteralPath $Path) {
-            [IO.File]::Replace($Temp, $Path, [NullString]::Value)
-        } else {
-            [IO.File]::Move($Temp, $Path)
+    $Timer = [Diagnostics.Stopwatch]::StartNew()
+    while ($true) {
+        try {
+            [IO.File]::WriteAllText($Temp, $Text, $Encoding)
+            if (Test-Path -LiteralPath $Path) {
+                [IO.File]::Replace($Temp, $Path, [NullString]::Value)
+            } else {
+                [IO.File]::Move($Temp, $Path)
+            }
+            return $true
+        } catch {
+            $Reason = $_.Exception.GetBaseException().Message
+            if ($Timer.Elapsed.TotalSeconds -lt 5) { Start-Sleep -Milliseconds 200; continue }
         }
-        return $true
-    } catch {
-        Write-Host "  [錯誤] 無法寫入 config.ini: $($_.Exception.Message)" -ForegroundColor Red
+        $Message = "無法寫入 $(Split-Path -Leaf $Path): $Reason"
+        Write-Host "  [錯誤] $Message" -ForegroundColor Red
+        $script:StartupErrors += $Message
+        # 原本的檔案還在時才刪暫存檔，避免兩份都沒有
+        if ((Test-Path -LiteralPath $Path) -and (Test-Path -LiteralPath $Temp)) { Remove-Item -LiteralPath $Temp -Force -ErrorAction SilentlyContinue }
         return $false
-    } finally {
-        if (Test-Path -LiteralPath $Temp) { Remove-Item -LiteralPath $Temp -Force -ErrorAction SilentlyContinue }
     }
 }
 
