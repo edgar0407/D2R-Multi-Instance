@@ -278,6 +278,7 @@ $Cases = @(
     @{ Name = "foreign";   Keys = "1";  Secrets = "foreign"; Blank = $true }
     @{ Name = "delete";    Keys = "K`r`nALL"; Secrets = "token" }
     @{ Name = "gettoken";  Keys = "T`r`n1`r`n`r`nY" }
+    @{ Name = "canceltoken"; Keys = "T`r`n1`r`n"; Clip = "hello" }
     @{ Name = "newpass";   Keys = "N`r`nF2@test.invalid`r`nnew pass 2" }
     @{ Name = "wizard";    Raw = "{DIR}\g\D2R.exe`r`nw1@test.invalid`r`nwiz pw`r`nWizName`r`nus`r`n`r`nQ`r`n" }
     @{ Name = "profile";   Keys = "G1"; Profile = $true }
@@ -291,7 +292,7 @@ $ModuleSwaps = @(
     , @("Token", 'Start-Process "msedge.exe" -ArgumentList "-inprivate", "`"$script:TokenLoginUrl`"" -ErrorAction Stop', '$null = 0')
     , @("Token", 'Get-Clipboard -Raw', '"http://localhost:0/?ST={TOKEN}&x=1"')
     , @("Token", 'Set-Clipboard -Value " "', '$null = 0')
-    , @("Setup", 'Read-Host $Prompt -AsSecureString', 'ConvertTo-SecureString (Read-Host $Prompt) -AsPlainText -Force')
+    , @("Setup", 'Read-Host $Prompt -AsSecureString', '$($Typed = Read-Host $Prompt; if ($Typed) { ConvertTo-SecureString $Typed -AsPlainText -Force } else { New-Object Security.SecureString })')
     , @("Setup", '$Game = Find-D2RGame', '$Game = ""')
     , @("Settings", 'if (-not $script:SavedGamesDir)', '$script:SavedGamesDir = "{DIR}\saved"; if ($false)')
     , @("Settings", 'Split-Path -Parent $env:USERPROFILE', '"{DIR}\users"')
@@ -330,6 +331,7 @@ foreach ($Case in $Cases) {
         foreach ($Swap in $ModuleSwaps | Where-Object { $_[0] -eq $Module.BaseName }) {
             if (-not $Text.Contains($Swap[1])) { throw "lib\$($Module.Name) 中找不到要替換的內容，請更新測試: $($Swap[1])" }
             $Text = $Text.Replace($Swap[1], $Swap[2].Replace('{DIR}', $Dir).Replace('{REG}', "$RegBase\$($Case.Name)").Replace('{TOKEN}', $Token1))
+            if ($Case.Clip) { $Text = $Text.Replace("http://localhost:0/?ST=$Token1&x=1", $Case.Clip) }
         }
         # 沒有完全隔離就停止，絕對不能碰到使用者真的資料
         $Danger = [regex]::Match($Text, 'Blizzard Entertainment\\Battle\.net|Start-Process "msedge|= [^\r\n]*Get-Clipboard|Set-Clipboard|\$Game = Find-D2RGame|-AsSecureString')
@@ -461,6 +463,8 @@ Assert "F10 第一個遊戲沒登入時，不啟動第二個" ($R.tokenwait.Star
 Assert "F10 沒有 Token 時提示怎麼取得" ($R.notoken.Started -eq 0 -and $R.notoken.Screen.Contains("請在選單按 [T] 取得"))
 Assert "F14 一鍵切換後改用 Token 登入" (((Get-Launched "switch" "token_*") -join "") -ceq "$Token1,KR")
 Assert "F10 取得 Token 後加密保存，並改設定檔" ((Read-Case "gettoken\secrets.json").Contains("token/f1@test.invalid") -and (Read-Case "gettoken\config.ini") -match '(?s)\[Account1\][^\[]*LoginMethod=Token.*\[Account2\]' -and (Read-Case "gettoken\config.ini") -notmatch '(?s)\[Account2\].*LoginMethod=Token')
+Assert "F10 畫面指出要登入哪個帳號，但不顯示完整 email" ($R.gettoken.Screen.Contains("登入 f***@test.invalid") -and $R.gettoken.Screen -notmatch '登入 f1@')
+Assert "F10 剪貼簿沒有網址時可以取消，不變更資料" ($R.canceltoken.Screen.Contains("已取消，沒有變更任何資料") -and (Read-Case "canceltoken\secrets.json") -notmatch 'token/' -and (Read-Case "canceltoken\config.ini") -notmatch 'LoginMethod=Token')
 $Leaks = @($Cases | Where-Object { $R[$_.Name].Log -match '1{32}|2{32}' -or $R[$_.Name].Screen -match '1{32}|2{32}' })
 Assert "F10 Token 不會出現在畫面或日誌" ($Leaks.Count -eq 0) "$($Leaks.Name)"
 

@@ -97,10 +97,11 @@ function Open-LoginPage {
     # 使用無痕視窗，避免沿用瀏覽器已登入的其他帳號
     try {
         Start-Process "msedge.exe" -ArgumentList "-inprivate", "`"$script:TokenLoginUrl`"" -ErrorAction Stop
+        Write-Host "已用 Edge 無痕視窗開啟暴雪登入頁。沒有出現的話，請自行用無痕視窗開啟:" -ForegroundColor Gray
     } catch {
-        Write-Host "  無法自動開啟 Edge，請用瀏覽器的無痕視窗開啟以下網址:" -ForegroundColor Yellow
+        Write-Host "無法自動開啟 Edge，請用瀏覽器的無痕視窗開啟:" -ForegroundColor Yellow
     }
-    Write-Host "  $script:TokenLoginUrl" -ForegroundColor Gray
+    Write-Host "$script:TokenLoginUrl" -ForegroundColor Gray
 }
 
 # ==========================================
@@ -109,37 +110,45 @@ function Open-LoginPage {
 function Update-AccountToken {
     param($Account)
     Write-Host ""
-    Write-Host "更新「$($Account.DisplayName)」的 Token" -ForegroundColor Cyan
-    Write-Host "  1. 在開啟的瀏覽器登入這個帳號（有驗證器就照常確認）"
-    Write-Host "  2. 登入後會出現無法連線的錯誤頁，這是正常的"
-    Write-Host "  3. 複製那一頁網址列的完整網址，再回到這裡"
-    Write-Host "  ⚠ 這個網址等同登入憑證，不要貼給任何人" -ForegroundColor Yellow
+    Write-Host "===== 取得 Token：$($Account.DisplayName) =====" -ForegroundColor Cyan
     Write-Host ""
     Open-LoginPage
     Write-Host ""
-    Read-Host "複製網址後，按 Enter 繼續" | Out-Null
+    Write-Host "  步驟 1  登入 $(Mask-Email $Account.Username)，有驗證器就照常確認"
+    Write-Host "  步驟 2  看到「無法連線」的錯誤頁，就是登入成功了"
+    Write-Host "  步驟 3  點一下網址列，按 Ctrl+C 複製整段網址（裡面會有 ?ST=）"
+    Write-Host ""
+    Write-Host "⚠ 請確認登入的是上面這個帳號，啟動器無法檢查有沒有登錯" -ForegroundColor Yellow
+    Write-Host "⚠ 拿到這段網址的人可以登入你的帳號，不要傳給別人，也不要截圖" -ForegroundColor Yellow
+    Write-Host ""
+    Read-Host "複製好後，回到這裡按 Enter（會自動讀取，不用貼上）" | Out-Null
 
     $Token = Get-TokenFromText (Get-Clipboard -Raw)
     if ($Token) {
         Set-Clipboard -Value " "   # 清掉剪貼簿，避免之後不小心貼出去
     } else {
-        Write-Host "剪貼簿裡沒有 Token 網址，請直接貼上（畫面不會顯示內容）" -ForegroundColor Yellow
-        $Token = Get-TokenFromText (Read-HiddenText "貼上網址")
+        Write-Host "剪貼簿裡沒有找到登入後的網址。" -ForegroundColor Yellow
+        $Text = Read-HiddenText "請在這裡貼上網址再按 Enter（內容不會顯示；直接按 Enter 取消）"
+        if (-not $Text) {
+            Write-Host "已取消，沒有變更任何資料" -ForegroundColor Gray
+            return $false
+        }
+        $Token = Get-TokenFromText $Text
     }
     if (-not $Token) {
-        Write-Host "[錯誤] 格式不正確，網址裡應該有 ?ST=。沒有儲存任何資料" -ForegroundColor Red
+        Write-Host "[錯誤] 這不是登入後的網址，裡面應該有 ?ST=。請重新操作一次，原本的資料沒有變更" -ForegroundColor Red
         Write-Log "更新 Token 失敗：格式不正確" "WARNING"
         return $false
     }
     if (-not (Save-Secret "token" $Account.Username $Token)) { return $false }
 
-    Write-Host "✓ Token 已加密保存" -ForegroundColor Green
+    Write-Host "✓ 「$($Account.DisplayName)」的 Token 已加密保存" -ForegroundColor Green
     Write-Log "已更新 Token - $($Account.DisplayName)" "SUCCESS"
     if ((Get-LoginMethod $Account) -ne "Token") {
-        $Answer = Read-Host "要讓這個帳號以後都用 Token 登入嗎？(Y/N)"
+        $Answer = Read-Host "以後都用 Token 登入這個帳號嗎？(Y/N)"
         if ($Answer -match '^[Yy]' -and (Set-IniValue -Path $ConfigPath -Section $Account.Section -Key "LoginMethod" -Value "Token")) {
             $Account.LoginMethod = "Token"
-            Write-Host "✓ 已改用 Token 登入" -ForegroundColor Green
+            Write-Host "✓ 以後會用 Token 登入" -ForegroundColor Green
         }
     }
     return $true
