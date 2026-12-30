@@ -93,17 +93,6 @@ function Get-LoginOverrideText {
     return @{ "" = "依各帳號設定"; "Token" = "全部使用 Token"; "Password" = "全部使用密碼" }[$script:LoginOverride]
 }
 
-function Open-LoginPage {
-    # 使用無痕視窗，避免沿用瀏覽器已登入的其他帳號
-    try {
-        Start-Process "msedge.exe" -ArgumentList "-inprivate", "`"$script:TokenLoginUrl`"" -ErrorAction Stop
-        Write-Host "已用 Edge 無痕視窗開啟暴雪登入頁。沒有出現的話，請自行用無痕視窗開啟:" -ForegroundColor Gray
-    } catch {
-        Write-Host "無法自動開啟 Edge，請用瀏覽器的無痕視窗開啟:" -ForegroundColor Yellow
-    }
-    Write-Host "$script:TokenLoginUrl" -ForegroundColor Gray
-}
-
 # ==========================================
 # 選單: 取得並保存 Token
 # ==========================================
@@ -112,28 +101,28 @@ function Update-AccountToken {
     Write-Host ""
     Write-Host "===== 取得 Token：$($Account.DisplayName) =====" -ForegroundColor Cyan
     Write-Host ""
-    Open-LoginPage
-    Write-Host ""
-    Write-Host "  步驟 1  登入 $(Mask-Email $Account.Username)，有驗證器就照常確認"
-    Write-Host "  步驟 2  看到「無法連線」的錯誤頁，就是登入成功了"
-    Write-Host "  步驟 3  點一下網址列，按 Ctrl+C 複製整段網址（裡面會有 ?ST=）"
+    Write-Host "  步驟 1  打開 Chrome 或 Edge，按 Ctrl+Shift+N 開啟無痕視窗"
+    Write-Host "  步驟 2  複製下面的網址（用滑鼠選取後按 Enter），貼到無痕視窗開啟"
+    Write-Host "          $script:TokenLoginUrl" -ForegroundColor Cyan
+    Write-Host "  步驟 3  登入 $(Mask-Email $Account.Username)，有驗證器或 email 驗證就照常確認"
+    Write-Host "  步驟 4  看到「無法連線」的錯誤頁，就是登入成功了"
+    Write-Host "  步驟 5  複製網址列的整串網址（http://localhost 開頭，最後是 =）"
+    Write-Host "  步驟 6  回到這裡，按 Ctrl+V 貼上，再按 Enter"
     Write-Host ""
     Write-Host "⚠ 請確認登入的是上面這個帳號，啟動器無法檢查有沒有登錯" -ForegroundColor Yellow
-    Write-Host "⚠ 拿到這段網址的人可以登入你的帳號，不要傳給別人，也不要截圖" -ForegroundColor Yellow
+    Write-Host "⚠ 拿到這串網址的人可以登入你的帳號，不要傳給別人，也不要截圖" -ForegroundColor Yellow
     Write-Host ""
-    Read-Host "複製好後，回到這裡按 Enter（會自動讀取，不用貼上）" | Out-Null
 
-    $Token = Get-TokenFromText (Get-Clipboard -Raw)
-    if ($Token) {
+    $Text = Read-HiddenText "貼上網址（貼上後畫面不會顯示網址；直接按 Enter 取消）"
+    if (-not $Text) {
+        Write-Host "已取消，沒有變更任何資料" -ForegroundColor Gray
+        return $false
+    }
+    # 隱藏輸入時，Ctrl+V 可能只送出控制字元 (0x16) 而沒有貼上，這時改讀剪貼簿
+    if ($Text.Contains([string][char]0x16)) { $Text = Get-Clipboard -Raw }
+    $Token = Get-TokenFromText $Text
+    if ($Token -and (Get-TokenFromText (Get-Clipboard -Raw)) -ceq $Token) {
         Set-Clipboard -Value " "   # 清掉剪貼簿，避免之後不小心貼出去
-    } else {
-        Write-Host "剪貼簿裡沒有找到登入後的網址。" -ForegroundColor Yellow
-        $Text = Read-HiddenText "請在這裡貼上網址再按 Enter（內容不會顯示；直接按 Enter 取消）"
-        if (-not $Text) {
-            Write-Host "已取消，沒有變更任何資料" -ForegroundColor Gray
-            return $false
-        }
-        $Token = Get-TokenFromText $Text
     }
     if (-not $Token) {
         Write-Host "[錯誤] 這不是登入後的網址，裡面應該有 ?ST=。請重新操作一次，原本的資料沒有變更" -ForegroundColor Red

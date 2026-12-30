@@ -277,8 +277,9 @@ $Cases = @(
     @{ Name = "saved";     Keys = "G1"; Secrets = "password"; Blank = $true }
     @{ Name = "foreign";   Keys = "1";  Secrets = "foreign"; Blank = $true }
     @{ Name = "delete";    Keys = "K`r`nALL"; Secrets = "token" }
-    @{ Name = "gettoken";  Keys = "T`r`n1`r`n`r`nY" }
-    @{ Name = "canceltoken"; Keys = "T`r`n1`r`n"; Clip = "hello" }
+    @{ Name = "gettoken";  Keys = "T`r`n1`r`nhttp://localhost:0/?ST={TOKEN}&x=`r`nY" }
+    @{ Name = "ctrlv";     Keys = "T`r`n1`r`n$([char]0x16)`r`nY" }
+    @{ Name = "canceltoken"; Keys = "T`r`n1`r`n" }
     @{ Name = "newpass";   Keys = "N`r`nF2@test.invalid`r`nnew pass 2" }
     @{ Name = "wizard";    Raw = "{DIR}\g\D2R.exe`r`nw1@test.invalid`r`nwiz pw`r`nWizName`r`nus`r`n`r`nQ`r`n" }
     @{ Name = "profile";   Keys = "G1"; Profile = $true }
@@ -289,7 +290,6 @@ $Cases = @(
 $ModuleSwaps = @(
     , @("Token", '"HKCU:\SOFTWARE\Blizzard Entertainment\Battle.net\Launch Options\OSI"', '"HKCU:\{REG}"')
     , @("Token", '$script:TokenWaitSeconds = 180', '$script:TokenWaitSeconds = 8')
-    , @("Token", 'Start-Process "msedge.exe" -ArgumentList "-inprivate", "`"$script:TokenLoginUrl`"" -ErrorAction Stop', '$null = 0')
     , @("Token", 'Get-Clipboard -Raw', '"http://localhost:0/?ST={TOKEN}&x=1"')
     , @("Token", 'Set-Clipboard -Value " "', '$null = 0')
     , @("Setup", 'Read-Host $Prompt -AsSecureString', '$($Typed = Read-Host $Prompt; if ($Typed) { ConvertTo-SecureString $Typed -AsPlainText -Force } else { New-Object Security.SecureString })')
@@ -297,7 +297,7 @@ $ModuleSwaps = @(
     , @("Settings", 'if (-not $script:SavedGamesDir)', '$script:SavedGamesDir = "{DIR}\saved"; if ($false)')
     , @("Settings", 'Split-Path -Parent $env:USERPROFILE', '"{DIR}\users"')
 )
-if ($ModuleSwaps.Count -ne 9 -or @($ModuleSwaps | Where-Object { $_.Count -ne 3 }).Count -gt 0) { throw "測試的替換清單格式錯誤，已停止" }
+if ($ModuleSwaps.Count -ne 8 -or @($ModuleSwaps | Where-Object { $_.Count -ne 3 }).Count -gt 0) { throw "測試的替換清單格式錯誤，已停止" }
 $RegBase = "Software\D2R-Tests-$PID"
 function New-SecretJson {
     param([hashtable]$Items)
@@ -331,7 +331,6 @@ foreach ($Case in $Cases) {
         foreach ($Swap in $ModuleSwaps | Where-Object { $_[0] -eq $Module.BaseName }) {
             if (-not $Text.Contains($Swap[1])) { throw "lib\$($Module.Name) 中找不到要替換的內容，請更新測試: $($Swap[1])" }
             $Text = $Text.Replace($Swap[1], $Swap[2].Replace('{DIR}', $Dir).Replace('{REG}', "$RegBase\$($Case.Name)").Replace('{TOKEN}', $Token1))
-            if ($Case.Clip) { $Text = $Text.Replace("http://localhost:0/?ST=$Token1&x=1", $Case.Clip) }
         }
         # 沒有完全隔離就停止，絕對不能碰到使用者真的資料
         $Danger = [regex]::Match($Text, 'Blizzard Entertainment\\Battle\.net|Start-Process "msedge|= [^\r\n]*Get-Clipboard|Set-Clipboard|\$Game = Find-D2RGame|-AsSecureString')
@@ -379,7 +378,7 @@ foreach ($Case in $Cases) {
     # 開頭的 Enter 用來通過設定警告（假遊戲不叫 D2R.exe，一定會有警告）
     $Keys = $Pause + $(if ($Case.Keys) { $Case.Keys + $Pause + $Pause }) + "Q" + $Pause + $Pause
     if ($Case.Raw) { $Keys = $Case.Raw.Replace('{DIR}', $Dir) + $Pause + "Q" + $Pause }
-    [IO.File]::WriteAllText("$Dir\in.txt", $Keys, $Utf8)
+    [IO.File]::WriteAllText("$Dir\in.txt", $Keys.Replace("{TOKEN}", $Token1), $Utf8)
 }
 
 function Start-Case {
@@ -464,7 +463,11 @@ Assert "F10 沒有 Token 時提示怎麼取得" ($R.notoken.Started -eq 0 -and $
 Assert "F14 一鍵切換後改用 Token 登入" (((Get-Launched "switch" "token_*") -join "") -ceq "$Token1,KR")
 Assert "F10 取得 Token 後加密保存，並改設定檔" ((Read-Case "gettoken\secrets.json").Contains("token/f1@test.invalid") -and (Read-Case "gettoken\config.ini") -match '(?s)\[Account1\][^\[]*LoginMethod=Token.*\[Account2\]' -and (Read-Case "gettoken\config.ini") -notmatch '(?s)\[Account2\].*LoginMethod=Token')
 Assert "F10 畫面指出要登入哪個帳號，但不顯示完整 email" ($R.gettoken.Screen.Contains("登入 f***@test.invalid") -and $R.gettoken.Screen -notmatch '登入 f1@')
-Assert "F10 剪貼簿沒有網址時可以取消，不變更資料" ($R.canceltoken.Screen.Contains("已取消，沒有變更任何資料") -and (Read-Case "canceltoken\secrets.json") -notmatch 'token/' -and (Read-Case "canceltoken\config.ini") -notmatch 'LoginMethod=Token')
+Assert "B19 隱藏輸入時 Ctrl+V 只送出控制字元，也能讀到網址" ((Read-Case "ctrlv\secrets.json").Contains("token/f1@test.invalid"))
+Assert "F10 直接按 Enter 可以取消，不變更資料" ($R.canceltoken.Screen.Contains("已取消，沒有變更任何資料") -and (Read-Case "canceltoken\secrets.json") -notmatch 'token/' -and (Read-Case "canceltoken\config.ini") -notmatch 'LoginMethod=Token')
+# 測試的替代輸入會顯示輸入內容（真正的隱藏輸入不會），所以只扣掉輸入的那一次
+$Typed = "http://localhost:0/?ST=$Token1&x="; $At = $R.gettoken.Screen.IndexOf($Typed)
+if ($At -ge 0) { $R.gettoken.Screen = $R.gettoken.Screen.Remove($At, $Typed.Length) }
 $Leaks = @($Cases | Where-Object { $R[$_.Name].Log -match '1{32}|2{32}' -or $R[$_.Name].Screen -match '1{32}|2{32}' })
 Assert "F10 Token 不會出現在畫面或日誌" ($Leaks.Count -eq 0) "$($Leaks.Name)"
 
