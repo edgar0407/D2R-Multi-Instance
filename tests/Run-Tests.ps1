@@ -285,7 +285,7 @@ $Cases = @(
     @{ Name = "newpass";   Keys = "N`r`nF2@test.invalid`r`nnew pass 2" }
     @{ Name = "wizard";    Raw = "{DIR}\g\D2R.exe`r`nw1@test.invalid`r`nwiz pw`r`nWizName`r`nus`r`n`r`nQ`r`n" }
     @{ Name = "profile";   Keys = "G1"; Profile = $true }
-    @{ Name = "saveprof";  Keys = "S`r`n2`r`nAlt" }
+    @{ Name = "saveprof";  Keys = "S`r`n2`r`nAlt`r`n2" }
     @{ Name = "report";    Keys = "1`r`n`r`nD" }
 )
 # 模組中需要替換的部分：避免碰到真的登錄檔、剪貼簿、瀏覽器與存檔
@@ -492,6 +492,8 @@ $Seen = Get-Launched "profile" "settings_*"
 Assert "F13 各帳號使用自己的畫質" (($Seen -join "|") -ceq '{"q":"MAIN"}|{"q":"LOW"}') "$($Seen -join '|')"
 Assert "F13 啟動完成後還原主設定，並保留備份" ((Read-Case "profile\saved\Diablo II Resurrected\Settings.json").Contains("MAIN") -and (Read-Case "profile\profiles\_default.json").Contains("MAIN"))
 Assert "F13 沒有使用畫質檔時不碰遊戲設定" (-not (Test-Path "$Work\group\profiles\_default.json"))
+$SavedIni = Read-Case "saveprof\config.ini"
+Assert "F13 在選單直接指定帳號的畫質，不影響其他帳號" ($SavedIni -match '(?s)\[Account2\][^\[]*SettingsProfile=Alt' -and $SavedIni -notmatch '(?s)\[Account1\][^\[]*SettingsProfile=')
 Assert "F13 可匯入其他 Windows 用戶的畫質" ((Read-Case "saveprof\profiles\Alt.json").Contains("OTHER"))
 
 $Report = @(Get-ChildItem "$Work\report\logs\D2R_Report_*.txt" -ErrorAction SilentlyContinue | ForEach-Object { [IO.File]::ReadAllText($_.FullName) }) -join ""

@@ -1376,7 +1376,7 @@ function Start-D2R {
         return "Failed"
     }
     if ($UserIgnored) {
-        Write-Host "  [提示] Token 登入會使用目前的 Windows 用戶；要獨立畫質請設定 SettingsProfile" -ForegroundColor Yellow
+        Write-Host "  [提示] 用 Token 登入時不會切換 Windows 用戶；要使用不同畫質，請在選單按 [S]" -ForegroundColor Yellow
     }
 
     try {
@@ -1656,7 +1656,7 @@ function Show-Menu {
     Write-Host "  [T] 取得或更新 Token" -ForegroundColor White
     Write-Host "  [N] 新增帳號或修改密碼" -ForegroundColor White
     Write-Host "  [K] 查看或刪除已保存的密碼與 Token" -ForegroundColor White
-    Write-Host "  [S] 儲存畫質檔" -ForegroundColor White
+    Write-Host "  [S] 讓帳號使用不同畫質" -ForegroundColor White
     Write-Host "  [D] 產生診斷報告" -ForegroundColor White
     Write-Host "  [Q] 退出" -ForegroundColor Red
     Write-Host ""

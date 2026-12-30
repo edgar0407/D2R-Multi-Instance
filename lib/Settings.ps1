@@ -63,7 +63,7 @@ function Use-SettingsProfile {
         $Source = Get-ProfilePath $Name
         if (-not (Test-Path -LiteralPath $Source)) {
             Copy-Item -LiteralPath $DefaultPath -Destination $Source -ErrorAction Stop
-            Write-Host "  [畫質] 「$Name」是新的畫質檔，先使用與主設定相同的內容，可在選單按 [S] 更新" -ForegroundColor Yellow
+            Write-Host "  [畫質] 還沒有保存「$Name」，先使用預設畫質；可在選單按 [S] 保存" -ForegroundColor Yellow
         }
         if (-not (Test-SettingsFile $Source)) {
             Write-Host "  [錯誤] 畫質檔「$Name」內容損壞，沒有套用" -ForegroundColor Red
@@ -88,35 +88,61 @@ function Use-SettingsProfile {
 # 選單: 儲存畫質檔
 # ==========================================
 function Save-SettingsProfile {
-    $Sources = @(@{ Text = "目前的遊戲設定"; Path = Get-GameSettingsPath $DefaultLaunchArgs $DefaultD2RGamePath })
+    $Sources = @(@{ Text = "你現在的遊戲畫質"; Path = Get-GameSettingsPath $DefaultLaunchArgs $DefaultD2RGamePath })
     foreach ($UserDir in Get-ChildItem (Split-Path -Parent $env:USERPROFILE) -Directory -ErrorAction SilentlyContinue) {
         $Path = Join-Path $UserDir.FullName "Saved Games\Diablo II Resurrected\Settings.json"
         if ($UserDir.FullName -ne $env:USERPROFILE -and (Test-Path -LiteralPath $Path -ErrorAction SilentlyContinue)) {
-            $Sources += @{ Text = "Windows 用戶 $($UserDir.Name) 的遊戲設定"; Path = $Path }
+            $Sources += @{ Text = "Windows 用戶 $($UserDir.Name) 的遊戲畫質"; Path = $Path }
         }
     }
-    Write-Host ""
-    Write-Host "儲存畫質檔" -ForegroundColor Cyan
-    Write-Host "先在遊戲裡調好畫質並關閉遊戲，再到這裡儲存。"
     $Existing = @(Get-ChildItem -LiteralPath $script:ProfileDir -Filter "*.json" -ErrorAction SilentlyContinue | Where-Object { $_.BaseName -ne $script:DefaultProfile } | ForEach-Object { $_.BaseName })
-    Write-Host "已有的畫質檔: $(if ($Existing) { $Existing -join '、' } else { '無' })"
     Write-Host ""
+    Write-Host "===== 讓帳號使用不同畫質 =====" -ForegroundColor Cyan
+    Write-Host "例如主帳號用高畫質、小號用低畫質。設定一次後，啟動帳號時會自動換成它的畫質。"
+    Write-Host "音效等其他遊戲選項也會一起保存。"
+    if ($Existing) { Write-Host "已經存過的畫質: $($Existing -join '、')" }
+    Write-Host ""
+
+    Write-Host "步驟 1  要保存哪一份畫質？" -ForegroundColor Cyan
     for ($i = 0; $i -lt $Sources.Count; $i++) { Write-Host "  [$($i + 1)] $($Sources[$i].Text)" }
-    $Choice = (Read-Host "要儲存哪一份設定（直接按 Enter 取消）").Trim()
-    if ($Choice -notmatch '^\d{1,3}$' -or [int]$Choice -lt 1 -or [int]$Choice -gt $Sources.Count) { Write-Host "已取消" -ForegroundColor Gray; return }
+    Write-Host "  想保存別的畫質，請先進遊戲調好並關閉遊戲，再回來選 [1]" -ForegroundColor Gray
+    $Choice = (Read-Host "請輸入編號（直接按 Enter 取消）").Trim()
+    if ($Choice -notmatch '^\d{1,3}$' -or [int]$Choice -lt 1 -or [int]$Choice -gt $Sources.Count) { Write-Host "已取消，沒有變更任何設定" -ForegroundColor Gray; return }
     $Source = $Sources[[int]$Choice - 1].Path
+    if (-not (Test-SettingsFile $Source)) { Write-Host "[錯誤] 讀不到這份畫質，請先開一次遊戲再試" -ForegroundColor Red; return }
 
-    $Name = (Read-Host "畫質檔名稱（直接按 Enter 存為主設定，給沒有指定畫質的帳號使用）").Trim()
+    Write-Host ""
+    Write-Host "步驟 2  幫這份畫質取個名字，例如「低畫質」" -ForegroundColor Cyan
+    Write-Host "  直接按 Enter 會存成「預設畫質」，給沒有另外指定的帳號使用" -ForegroundColor Gray
+    $Name = (Read-Host "名字").Trim()
     if (-not $Name) { $Name = $script:DefaultProfile }
-    elseif (-not (Test-ProfileName $Name)) { Write-Host "[錯誤] 名稱不能包含 \ / : * ? `" < > | [ ]，也不能以 _ 或 . 開頭" -ForegroundColor Red; return }
-
-    if (-not (Test-SettingsFile $Source)) { Write-Host "[錯誤] 讀不到有效的遊戲設定，請先開一次遊戲" -ForegroundColor Red; return }
+    elseif (-not (Test-ProfileName $Name)) { Write-Host "[錯誤] 名字不能包含 \ / : * ? `" < > | [ ]，也不能以 _ 或 . 開頭" -ForegroundColor Red; return }
     if (-not (Test-Path -LiteralPath $script:ProfileDir)) { New-Item -ItemType Directory -Path $script:ProfileDir | Out-Null }
     Copy-Item -LiteralPath $Source -Destination (Get-ProfilePath $Name) -Force
     Write-Log "已儲存畫質檔: $Name" "SUCCESS"
-    if ($Name -eq $script:DefaultProfile) {
-        Write-Host "✓ 已存為主設定" -ForegroundColor Green
-    } else {
-        Write-Host "✓ 已儲存。在 config.ini 的帳號加上 SettingsProfile=$Name 就會使用" -ForegroundColor Green
+    if ($Name -eq $script:DefaultProfile) { Write-Host "✓ 已存成預設畫質" -ForegroundColor Green; return }
+    Write-Host "✓ 已保存「$Name」" -ForegroundColor Green
+
+    Write-Host ""
+    Write-Host "步驟 3  哪些帳號要用「$Name」？" -ForegroundColor Cyan
+    for ($i = 0; $i -lt $Accounts.Count; $i++) {
+        Write-Host "  [$($i + 1)] $($Accounts[$i].DisplayName)（目前: $(if ($Accounts[$i].SettingsProfile) { $Accounts[$i].SettingsProfile } else { '預設畫質' })）"
+    }
+    $Answer = (Read-Host "請輸入編號，多個用逗號分開，例如 2,3（直接按 Enter 先不指定）").Trim()
+    if (-not $Answer) { Write-Host "沒有指定帳號，之後可以再按 [S] 設定" -ForegroundColor Gray; return }
+    $Numbers = @($Answer -split '[,，、\s]+' | Where-Object { $_ } | Select-Object -Unique)
+    if (@($Numbers | Where-Object { $_ -notmatch '^\d{1,4}$' -or [int]$_ -lt 1 -or [int]$_ -gt $Accounts.Count }).Count -gt 0) {
+        Write-Host "[錯誤] 編號不正確，畫質已保存，但沒有指定給任何帳號" -ForegroundColor Red
+        return
+    }
+    foreach ($Number in $Numbers) {
+        $Account = $Accounts[[int]$Number - 1]
+        if (-not (Set-IniValue -Path $ConfigPath -Section $Account.Section -Key "SettingsProfile" -Value $Name)) { return }
+        $Account.SettingsProfile = $Name
+        $script:UseProfiles = $true
+        Write-Host "✓ $($Account.DisplayName) 以後會用「$Name」啟動" -ForegroundColor Green
+        if ($Account.WindowsUser -and (Get-LoginMethod $Account) -ne "Token") {
+            Write-Host "  ⚠ 但它用密碼登入時會切換到 Windows 用戶 $($Account.WindowsUser)，仍使用那個用戶的畫質" -ForegroundColor Yellow
+        }
     }
 }
