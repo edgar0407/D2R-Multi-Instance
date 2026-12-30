@@ -1274,16 +1274,14 @@ function Close-D2RHandles {
         }
 
         if ($CloseCount -eq 0) {
-            Write-Host "  [資訊] 沒有需要關閉的 handles" -ForegroundColor Gray
-            Write-Log "沒有發現需要關閉的 handles"
-
-            # 顯示診斷建議
-            if ($ParsedCount -eq 0 -and $Lines.Count -gt 0) {
-                Write-Host "  [診斷] handle.exe 有輸出但無法解析，請確認:" -ForegroundColor Yellow
-                Write-Host "    1. 是否以管理員身分執行" -ForegroundColor Yellow
-                Write-Host "    2. handle.exe 版本是否正確" -ForegroundColor Yellow
-                Write-Host "    3. 防毒軟體是否阻擋 handle.exe" -ForegroundColor Yellow
-                Write-Host "    4. 請查看日誌檔案中的原始輸出" -ForegroundColor Yellow
+            # 「No matching handles found」是正常結果，其他內容才是 handle64 沒有正常執行
+            if (($Lines -join " ") -match 'No matching handles found') {
+                Write-Host "  [資訊] 沒有需要關閉的 handles（正常）" -ForegroundColor Gray
+                Write-Log "沒有發現需要關閉的 handles"
+            } else {
+                Write-Host "  [警告] handle64.exe 沒有正常執行，無法確認有沒有 handle 需要關閉" -ForegroundColor Yellow
+                Write-Host "         如果遊戲開不起來，請確認防毒軟體沒有阻擋 handle64.exe，或重新下載" -ForegroundColor Yellow
+                Write-Log "handle64.exe 的輸出不是預期內容" "WARNING"
             }
 
             # 除錯模式顯示可能的原因

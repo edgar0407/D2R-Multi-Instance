@@ -55,9 +55,13 @@ function Wait-PendingToken {
     $Timer = [Diagnostics.Stopwatch]::StartNew()
     $Shown = $false
     while ($true) {
-        if (-not (Get-Process -Id $Pending.ProcessID -ErrorAction SilentlyContinue)) { break }
+        if (-not (Get-Process -Id $Pending.ProcessID -ErrorAction SilentlyContinue)) {
+            Write-Log "上一個 Token 遊戲已關閉，不需要等待 - $($Pending.DisplayName)" "INFO"
+            break
+        }
         if ((Get-GameTokenState) -ne $Pending.State) {
             Write-Host "  [成功] $($Pending.DisplayName) 已登入" -ForegroundColor Green
+            Write-Log "上一個 Token 遊戲已登入，等了 $([int]$Timer.Elapsed.TotalSeconds) 秒 - $($Pending.DisplayName)" "SUCCESS"
             break
         }
         if (-not $Shown) {

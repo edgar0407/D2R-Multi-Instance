@@ -234,6 +234,7 @@ setlocal enabledelayedexpansion
 set /p MODE=<"%~dp0close.txt"
 echo %* | findstr /C:" -c " >nul && goto close
 echo %* | findstr /C:" -a " >nul || exit /b 0
+if %MODE%==odd (echo Unexpected output& exit /b 1)
 set F=0
 for %%f in ("%~dp0ready_*") do if "%%~xf"=="" (
   set N=%%~nf
@@ -267,6 +268,7 @@ $Cases = @(
     @{ Name = "midfail";   Keys = "G1"; Close = "fail"; System = $true; Game = "-1,2" }
     @{ Name = "lastfail";  Keys = "1";  Close = "fail"; System = $true; Game = "-1,2" }
     @{ Name = "old";       Keys = "C";  Game = "-1,60"; OldGame = $true }
+    @{ Name = "oddtool";   Keys = "C";  Close = "odd" }
     @{ Name = "badconfig"; Keys = "G1"; Bad = $true }
     @{ Name = "mods";      Keys = "";   Mods = $true }
     @{ Name = "wrongname"; Keys = "" }
@@ -498,6 +500,9 @@ $Found = @($Personal | Where-Object { $Report.IndexOf($_, [StringComparison]::Or
 Assert "F15 診斷報告包含版本、設定檢查與日誌" ($Report.Contains($Version) -and $Report.Contains("設定檢查") -and $Report.Contains("D2R 進程已啟動"))
 Assert "F15 診斷報告沒有個人資料" ($Report -and $Found.Count -eq 0) "出現: $($Found -join ', ')"
 
+Assert "B20 沒有 handle 是正常情況，不顯示警告" ($R.group.Screen.Contains("沒有需要關閉的 handles（正常）") -and $R.group.Screen -notmatch '\[診斷\]|沒有正常執行')
+Assert "B20 handle64 沒有正常執行時才警告" ($R.oddtool.Screen.Contains("handle64.exe 沒有正常執行") -and -not $R.oddtool.Screen.Contains("沒有需要關閉的 handles"))
+Assert "F10 等待登入的結果會寫進日誌" ($R.token.Log.Contains("上一個 Token 遊戲已登入"))
 $Bad = $R.badconfig.Log
 Assert "B11 指出範例帳號、無效伺服器與密碼註解 (#6)" ($Bad.Contains("仍是範例帳號") -and $Bad.Contains("「jp」無效") -and $Bad.Contains("空白 + #"))
 Assert "B11 共用的錯誤路徑只提示一次，並附行號 (#6)" ([regex]::Matches($Bad, '設定檢查: 第 4 行 \[General\] DefaultD2RGamePath: 找不到檔案').Count -eq 1)
